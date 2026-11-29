@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 76;
+const APP_BUILD = 77;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -152,6 +152,9 @@ async function fbWrite(what, fn) {
   }
 }
 async function add(col, obj) {
+  const nowIso = new Date().toISOString(); // entry time: lets same-day entries count after a balance set earlier that day
+  if (col === "transactions" && !obj.ts) obj = { ...obj, ts: nowIso };
+  if (col === "accounts" && obj.asof && obj.asof === todayStr()) obj = { ...obj, asofAt: nowIso };
   if (mode === "demo") { data[col].push({ id: uid(), ...obj }); saveLocal(); emit(); return; }
   if (!user) { authToast("You are signed out. Sign in again to save."); return; }
   await fbWrite("save to " + col, () => fb.addDoc(fb.collection(fb.db, "users", user.uid, col), obj));
@@ -161,6 +164,10 @@ async function remove(col, id) {
   await fbWrite("delete from " + col, () => fb.deleteDoc(fb.doc(fb.db, "users", user.uid, col, id)));
 }
 async function update(col, id, patch) {
+  if (col === "accounts" && ("asof" in patch || "value" in patch)) { // remember when the balance was set (only meaningful if set today)
+    const cur = data.accounts.find((r) => r.id === id) || {}, as = "asof" in patch ? patch.asof : cur.asof;
+    patch = { ...patch, asofAt: as && as === todayStr() ? new Date().toISOString() : null };
+  }
   if (mode === "demo") { const x = data[col].find((r) => r.id === id); if (x) Object.assign(x, patch); saveLocal(); emit(); return; }
   await fbWrite("update " + col, () => fb.updateDoc(fb.doc(fb.db, "users", user.uid, col, id), patch));
 }
@@ -293,7 +300,9 @@ function acctBal(a) {
   if (a.kind !== "bank account" || !a.asof) return { open, inn: 0, out: 0, cur: open, tracking: false };
   let inn = 0, out = 0;
   data.transactions.forEach((t) => {
-    if (String(t.date) <= a.asof || txAccount(t) !== a) return;
+    const ds = String(t.date);
+    if (ds < a.asof || txAccount(t) !== a) return;
+    if (ds === a.asof && !(t.ts && a.asofAt && t.ts > a.asofAt)) return; // same day: only entries made after the balance was set
     const amt = Number(t.amount) || 0;
     if (t.type === "income" || (t.type === "transfer" && t.dir === "in")) inn += amt; else out += amt;
   });
