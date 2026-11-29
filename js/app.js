@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 77;
+const APP_BUILD = 78;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -302,7 +302,7 @@ function acctBal(a) {
   data.transactions.forEach((t) => {
     const ds = String(t.date);
     if (ds < a.asof || txAccount(t) !== a) return;
-    if (ds === a.asof && !(t.ts && a.asofAt && t.ts > a.asofAt)) return; // same day: only entries made after the balance was set
+    if (ds === a.asof && !(t.ts && (!a.asofAt || t.ts > a.asofAt))) return; // same day: only entries made after the balance was set
     const amt = Number(t.amount) || 0;
     if (t.type === "income" || (t.type === "transfer" && t.dir === "in")) inn += amt; else out += amt;
   });
