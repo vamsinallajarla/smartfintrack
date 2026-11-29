@@ -1125,3 +1125,12 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
 .smspop details summary { cursor: pointer; margin-bottom: 4px; }
 @media (max-width: 700px) { .smspop { align-items: end; } .smsbox .snote { font-size: 16px; } }
 @media (max-width: 700px) { .smspop .modal-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .smspop .modal-grid label[style] { grid-column: 1 / -1; } }
+/* phone: show sync status + build + user name on a slim line under the title row */
+@media (max-width: 700px) {
+  .menubar .topright { display: contents; }
+  .menubar .brand { order: 0; margin-right: auto; }
+  .menubar #wallBtn, .menubar #themeBtn, .menubar #bell, .menubar #authBtn { order: 1; }
+  .menubar .railnote { display: inline-flex !important; order: 2; flex: 1 1 52%; min-width: 0; font-size: 11px; color: var(--muted); }
+  .menubar .chip { display: block !important; order: 2; flex: 1 1 38%; min-width: 0; text-align: right; font-size: 11px; padding: 0 !important; height: auto !important; min-height: 0 !important; background: none !important; border: 0 !important; box-shadow: none !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .menubar .search { order: 3; }
+}
