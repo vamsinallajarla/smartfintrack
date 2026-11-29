@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 72;
+const APP_BUILD = 74;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -180,7 +180,7 @@ async function resetDemo() {
 const INCOME_CATS = ["Salary", "Business", "Interest", "Other"];
 const XFER_CATS = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Refund", "Cashback", "Investment"];
 const ACCT_ROLES = ["Savings", "Salary", "Current", "UPI spend", "Loan", "Other"];
-const EXPENSE_CATS = ["Food", "Rent", "Transport", "Utilities", "Shopping", "Health", "Entertainment", "Subscriptions", "Investment", "Other"];
+const EXPENSE_CATS = ["Food", "Rent", "Transport", "Utilities", "Shopping", "Health", "Entertainment", "Subscriptions", "Personal exp", "Investment", "Other"];
 const COMMIT_TYPES = ["EMI", "Rent", "Insurance", "School / tuition", "Utilities", "Other"];
 const INV_TYPES = ["Stock", "Mutual Fund", "FD", "RD", "Fixed Income", "Gold", "Crypto", "Other"];
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -190,8 +190,8 @@ const $app = document.getElementById("app");
 const inr = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const fmt = (n) => inr.format(n || 0);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const txAmt = (t) => (t.type === "transfer" ? `⇄ ${fmt(t.amount)}` : `${t.type === "income" ? "+" : "−"}${fmt(t.amount)}`);
-const txCls = (t) => (t.type === "income" ? "good" : t.type === "transfer" ? "muted" : "bad");
+const txAmt = (t) => (t.type === "transfer" ? `⇄ ${fmt(t.amount)}` : t.type === "adjust" ? `${t.dir === "in" ? "+" : "−"}${fmt(t.amount)} adj` : `${t.type === "income" ? "+" : "−"}${fmt(t.amount)}`);
+const txCls = (t) => (t.type === "income" ? "good" : t.type === "transfer" || t.type === "adjust" ? "muted" : "bad");
 const opts = (arr, sel) => arr.map((x) => `<option${x === sel ? " selected" : ""}>${esc(x)}</option>`).join("");
 const monthKey = (d) => String(d).slice(0, 7);
 const pad2 = (n) => String(n).padStart(2, "0");
@@ -216,7 +216,12 @@ const inSel = (t) => {
 };
 // carry-forward: whatever was left (income minus expenses) in all earlier months rolls into the selected period
 const periodStart = () => (F.mode === "month" ? F.month + "-01" : F.mode === "year" ? F.year + "-01-01" : F.mode === "range" ? F.from || "" : "");
-const carryForward = () => { const st = periodStart(); if (!st) return 0; return sum(data.transactions.filter((t) => String(t.date) < st && (t.type === "income" || t.type === "expense")), (t) => (t.type === "income" ? 1 : -1) * (Number(t.amount) || 0)); };
+const ADJ_CAT = "Balance adjustment";
+const adjAmt = (t) => (t.dir === "in" ? 1 : -1) * (Number(t.amount) || 0);
+const flowAmt = (t) => (t.type === "adjust" ? adjAmt(t) : (t.type === "income" ? 1 : -1) * (Number(t.amount) || 0));
+const carryForward = () => { const st = periodStart(); if (!st) return 0; return sum(data.transactions.filter((t) => String(t.date) < st && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt); };
+const adjInPeriod = () => sum(data.transactions.filter((t) => t.type === "adjust" && inSel(t)), adjAmt);
+const bankTotal = () => sum(data.accounts.filter((a) => a.kind === "bank account"), (a) => acctBal(a).cur);
 const budgetMonth = () => (F.mode === "month" ? F.month : thisMonth());
 const periodLabel = () => F.mode === "all" ? "All time" : F.mode === "month" ? monthLabel(F.month) : F.mode === "year" ? F.year : `${F.from || "start"} → ${F.to || "today"}`;
 const endMonth = () => {
@@ -408,11 +413,20 @@ const gaugeSvg = (ratio, good) => {
   return `<svg class="gauge2" viewBox="0 0 140 72" aria-hidden="true"><path d="M${cx - r} ${cy} A${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="var(--line)" stroke-width="10" stroke-linecap="round"/>${ratio > 0 ? `<path d="M${cx - r} ${cy} A${r} ${r} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}" fill="none" stroke="${good ? "var(--good)" : "var(--c1)"}" stroke-width="10" stroke-linecap="round"/>` : ""}</svg>`;
 };
 
+async function adjustToBank() {
+  const avail = carryForward() + sum(data.transactions.filter((t) => inSel(t) && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt), bank = bankTotal(), diff = Math.round((avail - bank) * 100) / 100;
+  if (Math.abs(diff) < 1) return;
+  const [y, m] = F.month.split("-").map(Number), d = new Date(y, m - 1, 0); // last day of the previous month
+  const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (!confirm(`Add a ${fmt(Math.abs(diff))} adjustment (${diff > 0 ? "money out" : "money in"}) dated ${date} so Balance available matches your bank balances (${fmt(bank)})?`)) return;
+  await add("transactions", { type: "adjust", dir: diff > 0 ? "out" : "in", category: ADJ_CAT, amount: Math.abs(diff), date, note: `Adjustment to match bank balances (${fmt(bank)})` });
+}
 function overview() {
   const tx = data.transactions.filter(inSel);
+  setTimeout(() => { const b = document.getElementById("adjBtn"); if (b) b.onclick = adjustToBank; }, 0);
   const inc = sum(tx.filter((t) => t.type === "income"), (t) => t.amount);
   const exp = sum(tx.filter((t) => t.type === "expense"), (t) => t.amount);
-  const net = inc - exp, carry = carryForward();
+  const net = inc - exp, carry = carryForward(), adjP = adjInPeriod();
   const rate = inc > 0 ? (net / inc) * 100 : 0;
   const prev = hasPrev() ? data.transactions.filter(inPrev) : [];
   const pInc = sum(prev.filter((t) => t.type === "income"), (t) => t.amount);
@@ -518,10 +532,12 @@ function overview() {
     <div class="card d-head">
       <h2 class="d-title">Personal finance overview</h2>
       <p class="d-take">Net worth is <b>${fmt(nw.total)}</b>, <b class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</b> over the last month${inc > 0 ? `, and <b>${rate.toFixed(0)}%</b> of income is saved in ${esc(periodLabel())}` : ""}.</p>
+      ${(() => { if (F.mode !== "month" || F.month !== thisMonth() || !data.accounts.some((a) => a.kind === "bank account")) return ""; const avail = carry + net + adjP, bank = bankTotal(), diff = avail - bank;
+        return Math.abs(diff) < 1 ? `<p class="d-sync muted sm">✓ Balance available matches your bank balances (${fmt(bank)}).</p>` : `<p class="d-sync sm">Bank balances <b>${fmt(bank)}</b> · Balance available <b>${fmt(avail)}</b> · difference <b class="${diff > 0 ? "bad" : "good"}">${fmt(Math.abs(diff))}</b> <button type="button" class="ghost sm" id="adjBtn" title="Adds an adjustment entry in the previous month so the carried-forward balance equals your bank balances">Mark as adjustment</button></p>`; })()}
     </div>
     <div class="d-kpis">
       ${kpi("Net worth", fmt(nw.total), `<span class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</span> vs last month`, spark(nwHist, "--c1"))}
-      ${kpi("Balance available", fmt(carry + net), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net >= 0 ? "good" : "bad"}">${sgn(net)}</span> this period`, spark(sNet, "--c4"), carry + net < 0 ? "bad" : "")}
+      ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
       ${kpi("Emergency fund", reserveM.toFixed(1), "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
@@ -615,7 +631,7 @@ function transactions() {
         ${data.accounts.some((a) => a.kind === "bank account") ? `<select name="account" title="Which bank account (updates its balance)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}</select>` : ""}
         <button class="primary">Add</button>
       </form>
-      ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b> · this period <b class="${li - le >= 0 ? "good" : "bad"}">${li - le >= 0 ? "+" : "−"}${fmt(Math.abs(li - le))}</b> · Balance available <b>${fmt(carryForward() + li - le)}</b></p>`}
+      ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b> · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
       <p class="muted">${all.length} entries · Income <b class="good">${fmt(li)}</b> · Expenses <b class="bad">${fmt(le)}</b> · Net <b>${fmt(li - le)}</b> · Transfers ⇄ <b>${fmt(sum(all.filter((t) => t.type === "transfer"), (t) => t.amount))}</b>${all.length > rows.length ? ` · showing latest ${rows.length}` : ""}</p>
       <div class="scroll"><table class="txtable"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}</td>
@@ -1221,9 +1237,9 @@ function goalsView() {
 
 // ---------- edit dialog (every item in every section) ----------
 const NETS = ["Visa", "Mastercard", "RuPay", "Coral", "Amex", "Diners", "Other"];
-const ALL_CATS = [...new Set([...INCOME_CATS, ...EXPENSE_CATS, ...XFER_CATS])];
+const ALL_CATS = [...new Set([...INCOME_CATS, ...EXPENSE_CATS, ...XFER_CATS, ADJ_CAT])];
 const EDIT_SCHEMA = {
-  transactions: [["type", "Type", "select", ["expense", "income", "transfer"]], ["dir", "Direction (transfers)", "select", [["out", "Money out"], ["in", "Money in"]]], ["category", "Category", "select", ALL_CATS], ["amount", "Amount (₹)", "number"], ["date", "Date", "date"], ["note", "Note", "text"], ["account", "Account / statement label", "text"]],
+  transactions: [["type", "Type", "select", ["expense", "income", "transfer", "adjust"]], ["dir", "Direction (transfers / adjustments)", "select", [["out", "Money out"], ["in", "Money in"]]], ["category", "Category", "select", ALL_CATS], ["amount", "Amount (₹)", "number"], ["date", "Date", "date"], ["note", "Note", "text"], ["account", "Account / statement label", "text"]],
   budgets: [["category", "Category", "select", EXPENSE_CATS], ["limit", "Monthly limit (₹)", "number"]],
   investments: [["name", "Name", "text"], ["type", "Type", "select", INV_TYPES], ["invested", "Invested (₹)", "number"], ["current", "Current value (₹)", "number"]],
   accounts: [["name", "Name", "text"], ["kind", "Type", "select", [["bank account", "Bank account"], ["asset", "Other asset"], ["liability", "Liability"]]], ["role", "Role", "select", ["", ...ACCT_ROLES]], ["rate", "Interest % a year (loans, optional)", "number"], ["value", "Balance / value (₹) on the date below", "number"], ["asof", "Balance as of (bank accounts)", "date"]],
@@ -1260,10 +1276,10 @@ function openEdit(col, id) {
   const form = m.querySelector("form");
   if (col === "transactions") { // keep category list matched to type
     const t = form.elements.type, c = form.elements.category, dr = form.elements.dir;
-    const syncDir = () => { dr.closest("label").style.display = t.value === "transfer" ? "" : "none"; };
+    const syncDir = () => { dr.closest("label").style.display = t.value === "transfer" || t.value === "adjust" ? "" : "none"; };
     if (!item.dir) dr.value = item.type === "income" ? "in" : "out";
     t.addEventListener("change", syncDir); syncDir();
-    t.onchange = () => { const cats = t.value === "income" ? INCOME_CATS : t.value === "transfer" ? XFER_CATS : EXPENSE_CATS; const cur = c.value;
+    t.onchange = () => { const cats = t.value === "income" ? INCOME_CATS : t.value === "transfer" ? XFER_CATS : t.value === "adjust" ? [ADJ_CAT] : EXPENSE_CATS; const cur = c.value;
       c.innerHTML = cats.map((x) => `<option${x === cur ? " selected" : ""}>${esc(x)}</option>`).join(""); };
     t.onchange(); if (![...c.options].some((o) => o.value === item.category)) c.value = c.options[0].value;
     c.value = [...c.options].some((o) => o.value === item.category) ? item.category : c.value;
