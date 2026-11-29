@@ -64,9 +64,9 @@ function smsPending() {
   parsed.forEach((r) => { // category / note picked in the iPhone Shortcut win over the guess
     const it = items.find((x) => x.id === r.id) || {}, c = String(it.cat || "").trim();
     if (c) {
-      if (EXPENSE_CATS.includes(c) && r.dir !== "in") { r.type = "expense"; r.category = c; }
-      else if (INCOME_CATS.includes(c) && r.dir === "in") { r.type = "income"; r.category = c; }
-      else if (XFER_CATS.includes(c)) { r.type = "transfer"; r.category = c; }
+      if (EXPENSE_CATS.includes(c) && r.dir !== "in") { r.type = "expense"; r.category = c; r.auto = true; }
+      else if (INCOME_CATS.includes(c) && r.dir === "in") { r.type = "income"; r.category = c; r.auto = true; }
+      else if (XFER_CATS.includes(c)) { r.type = "transfer"; r.category = c; r.auto = true; }
     }
     if (it.note) r.note = String(it.note).trim().slice(0, 120);
   });
@@ -115,13 +115,26 @@ window.smsBind = function (root) {
 // ---- popup: a new bank-SMS transaction asks to be confirmed (and edited) right away ----
 const smsSeen = new Set();
 let smsPopTimer = null;
+// SMS whose category was already chosen in the iPhone Shortcut go straight into the ledger (no second approval)
+const smsAutoBusy = new Set();
+async function smsAutoRun() {
+  const { parsed } = smsPending();
+  for (const r of parsed.filter((x) => x.auto && !smsAutoBusy.has(x.id))) {
+    smsAutoBusy.add(r.id);
+    try {
+      if (!r.dup) await add("transactions", { date: r.date, type: r.type, dir: r.dir, amount: r.amount, note: String(r.note || "").trim().slice(0, 120), category: r.category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) }, "sms_" + r.id);
+      await remove("inbox", r.id);
+    } catch (e) { console.error("auto-add failed", e); smsAutoBusy.delete(r.id); }
+  }
+}
 window.smsPopupCheck = function () {
   clearTimeout(smsPopTimer);
   smsPopTimer = setTimeout(() => {
+    smsAutoRun();
     try { if (localStorage.getItem("sft_smspop") === "off") return; } catch {}
     if (document.getElementById("smsPop") || document.getElementById("editModal")) return;
     const { parsed } = smsPending();
-    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup);
+    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup && !r.auto);
     if (todo.length) smsPopupOpen(todo[0], todo.length);
   }, 900);
 };

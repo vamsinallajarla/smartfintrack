@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 79;
+const APP_BUILD = 80;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -151,12 +151,13 @@ async function fbWrite(what, fn) {
     throw e;
   }
 }
-async function add(col, obj) {
+async function add(col, obj, fixedId) { // fixedId: same id twice = same document (no duplicates if two devices race)
   const nowIso = new Date().toISOString(); // entry time: lets same-day entries count after a balance set earlier that day
   if (col === "transactions" && !obj.ts) obj = { ...obj, ts: nowIso };
   if (col === "accounts" && obj.asof && obj.asof === todayStr()) obj = { ...obj, asofAt: nowIso };
-  if (mode === "demo") { data[col].push({ id: uid(), ...obj }); saveLocal(); emit(); return; }
+  if (mode === "demo") { if (fixedId && data[col].some((x) => x.id === fixedId)) return; data[col].push({ id: fixedId || uid(), ...obj }); saveLocal(); emit(); return; }
   if (!user) { authToast("You are signed out. Sign in again to save."); return; }
+  if (fixedId) { await fbWrite("save to " + col, () => fb.setDoc(fb.doc(fb.db, "users", user.uid, col, fixedId), obj)); return; }
   await fbWrite("save to " + col, () => fb.addDoc(fb.collection(fb.db, "users", user.uid, col), obj));
 }
 async function remove(col, id) {
