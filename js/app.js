@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 71;
+const APP_BUILD = 72;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -214,6 +214,9 @@ const inSel = (t) => {
   if (F.mode === "year") return d.slice(0, 4) === F.year;
   return (!F.from || d >= F.from) && (!F.to || d <= F.to);
 };
+// carry-forward: whatever was left (income minus expenses) in all earlier months rolls into the selected period
+const periodStart = () => (F.mode === "month" ? F.month + "-01" : F.mode === "year" ? F.year + "-01-01" : F.mode === "range" ? F.from || "" : "");
+const carryForward = () => { const st = periodStart(); if (!st) return 0; return sum(data.transactions.filter((t) => String(t.date) < st && (t.type === "income" || t.type === "expense")), (t) => (t.type === "income" ? 1 : -1) * (Number(t.amount) || 0)); };
 const budgetMonth = () => (F.mode === "month" ? F.month : thisMonth());
 const periodLabel = () => F.mode === "all" ? "All time" : F.mode === "month" ? monthLabel(F.month) : F.mode === "year" ? F.year : `${F.from || "start"} → ${F.to || "today"}`;
 const endMonth = () => {
@@ -409,7 +412,7 @@ function overview() {
   const tx = data.transactions.filter(inSel);
   const inc = sum(tx.filter((t) => t.type === "income"), (t) => t.amount);
   const exp = sum(tx.filter((t) => t.type === "expense"), (t) => t.amount);
-  const net = inc - exp;
+  const net = inc - exp, carry = carryForward();
   const rate = inc > 0 ? (net / inc) * 100 : 0;
   const prev = hasPrev() ? data.transactions.filter(inPrev) : [];
   const pInc = sum(prev.filter((t) => t.type === "income"), (t) => t.amount);
@@ -518,7 +521,7 @@ function overview() {
     </div>
     <div class="d-kpis">
       ${kpi("Net worth", fmt(nw.total), `<span class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</span> vs last month`, spark(nwHist, "--c1"))}
-      ${kpi("Net cash flow", fmt(net), hasPrev() ? `<span class="${net - (pInc - pExp) >= 0 ? "good" : "bad"}">${sgn(net - (pInc - pExp))}</span> vs last period` : esc(periodLabel()), spark(sNet, "--c4"), net < 0 ? "bad" : "")}
+      ${kpi("Balance available", fmt(carry + net), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net >= 0 ? "good" : "bad"}">${sgn(net)}</span> this period`, spark(sNet, "--c4"), carry + net < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
       ${kpi("Emergency fund", reserveM.toFixed(1), "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
@@ -612,6 +615,7 @@ function transactions() {
         ${data.accounts.some((a) => a.kind === "bank account") ? `<select name="account" title="Which bank account (updates its balance)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}</select>` : ""}
         <button class="primary">Add</button>
       </form>
+      ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b> · this period <b class="${li - le >= 0 ? "good" : "bad"}">${li - le >= 0 ? "+" : "−"}${fmt(Math.abs(li - le))}</b> · Balance available <b>${fmt(carryForward() + li - le)}</b></p>`}
       <p class="muted">${all.length} entries · Income <b class="good">${fmt(li)}</b> · Expenses <b class="bad">${fmt(le)}</b> · Net <b>${fmt(li - le)}</b> · Transfers ⇄ <b>${fmt(sum(all.filter((t) => t.type === "transfer"), (t) => t.amount))}</b>${all.length > rows.length ? ` · showing latest ${rows.length}` : ""}</p>
       <div class="scroll"><table class="txtable"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}</td>
