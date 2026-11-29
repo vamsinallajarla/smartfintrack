@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 74;
+const APP_BUILD = 76;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -634,7 +634,7 @@ function transactions() {
       ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b> · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
       <p class="muted">${all.length} entries · Income <b class="good">${fmt(li)}</b> · Expenses <b class="bad">${fmt(le)}</b> · Net <b>${fmt(li - le)}</b> · Transfers ⇄ <b>${fmt(sum(all.filter((t) => t.type === "transfer"), (t) => t.amount))}</b>${all.length > rows.length ? ` · showing latest ${rows.length}` : ""}</p>
       <div class="scroll"><table class="txtable"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
-      <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}</td>
+      <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}${t.raw ? `<details class="rawsms"><summary>Original SMS</summary><div>${esc(t.raw)}</div></details>` : ""}</td>
         <td class="num ${txCls(t)}">${txAmt(t)}</td>
         <td><button class="del" data-del="${esc(t.id)}" title="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">No transactions yet.</td></tr>`}</tbody></table></div>
     </div>
@@ -1266,6 +1266,7 @@ function openEdit(col, id) {
   m.id = "editModal"; m.className = "modal";
   m.innerHTML = `<form class="modal-box card"><div class="card-title"><h3>Edit ${esc(item.name || item.category || item.note || "item")}</h3><button type="button" class="del" data-x title="Close">✕</button></div>
     <div class="modal-grid">${schema.map(field).join("")}</div>
+    ${col === "transactions" && item.raw ? `<div class="rawbox"><b>Original SMS</b><div>${esc(item.raw)}</div></div>` : ""}
     <div class="modal-acts"><button type="button" class="ghost" data-x>Cancel</button><button class="primary">Save changes</button></div></form>`;
   document.body.appendChild(m);
   const close = () => { m.remove(); document.removeEventListener("keydown", onKey); };

@@ -1138,3 +1138,7 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
 .carryline b { font-weight: 600; }
 .d-sync { margin: 4px 0 0; }
 .d-sync .ghost { margin-left: 6px; }
+
+.rawsms{margin-top:4px;font-size:12px}.rawsms summary{cursor:pointer;color:var(--muted,#9aa4c7);list-style:none}.rawsms summary::-webkit-details-marker{display:none}.rawsms summary::before{content:"▸ "}.rawsms[open] summary::before{content:"▾ "}
+.rawsms div,.rawbox div{margin-top:4px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06);white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.4;font-weight:400}
+.rawbox{grid-column:1/-1;margin:10px 0 0;font-size:12px}

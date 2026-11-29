@@ -61,6 +61,15 @@ function smsPending() {
   const parsed = [], bad = [];
   items.forEach((it) => { const r = smsParse(it.text, it.at); if (r) { r.id = it.id; parsed.push(r); } else bad.push(it); });
   smsClassify(parsed);
+  parsed.forEach((r) => { // category / note picked in the iPhone Shortcut win over the guess
+    const it = items.find((x) => x.id === r.id) || {}, c = String(it.cat || "").trim();
+    if (c) {
+      if (EXPENSE_CATS.includes(c) && r.dir !== "in") { r.type = "expense"; r.category = c; }
+      else if (INCOME_CATS.includes(c) && r.dir === "in") { r.type = "income"; r.category = c; }
+      else if (XFER_CATS.includes(c)) { r.type = "transfer"; r.category = c; }
+    }
+    if (it.note) r.note = String(it.note).trim().slice(0, 120);
+  });
   parsed.forEach((r) => { r.dup = r.ref && data.transactions.some((t) => String(t.note || "").includes(r.ref)); });
   return { parsed, bad };
 }
