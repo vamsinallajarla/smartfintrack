@@ -70,6 +70,11 @@ function smsPending() {
     }
     if (it.note) r.note = String(it.note).trim().slice(0, 120);
   });
+  const nb = (a) => String(a || "").toLowerCase().split(/[\s•·(]/)[0], sameBank = (a, b) => !nb(a) || !nb(b) || nb(a) === nb(b);
+  parsed.forEach((r) => { // same amount + day + account entered within 30 min (bank SMS and a Quick Add for the same payment): hold, don't double-add
+    const it = items.find((x) => x.id === r.id) || {}, at = Date.parse(it.at || "") || Date.now();
+    r.dup2 = data.transactions.some((t) => t.src === "sms" && t.ts && Math.abs(Date.parse(t.ts) - at) <= 1800000 && Number(t.amount) === Number(r.amount) && t.date === r.date && sameBank(t.account, r.account) && !(r.ref && String(t.note || "").includes(r.ref)));
+  });
   parsed.forEach((r) => { r.dup = r.ref && data.transactions.some((t) => String(t.note || "").includes(r.ref)); });
   return { parsed, bad };
 }
@@ -80,7 +85,7 @@ window.smsCard = function () {
   return `<div class="card smsbox" id="smsBox"><h2 class="h2row">Pending from SMS (${parsed.length + bad.length}) <span><button type="button" class="ghost sm" id="smsPopT" title="Pop up when a new bank SMS transaction arrives"></button> <button type="button" class="ghost sm" id="smsAll">Accept all</button> <button type="button" class="ghost sm" id="smsIgnoreAll">Ignore all</button></span></h2>
     <p class="muted sm">Read from your bank SMS. Own-account, phone-number, salary and refund rules are applied. Check, then accept.</p>
     <div class="scroll"><table><thead><tr><th></th><th>Date</th><th>Account</th><th>Details</th><th>Type</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-    ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}"><input data-sn class="snote" value="${esc(r.note)}" maxlength="120" placeholder="Note">${r.dup ? ' <span class="pill">already in ledger</span>' : ""}</td>
+    ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup || r.dup2 ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}"><input data-sn class="snote" value="${esc(r.note)}" maxlength="120" placeholder="Note">${r.dup ? ' <span class="pill">already in ledger</span>' : r.dup2 ? ' <span class="pill" title="Same amount, day and account was added in the last 30 minutes">possible duplicate</span>' : ""}</td>
       <td><select data-st>${opts(["expense", "income", "transfer"], r.type)}</select></td><td><select data-sk>${smsAllCats(r.type + ":" + r.category)}</select></td>
       <td class="num ${r.dir === "in" ? "good" : ""}">${r.dir === "in" ? "+" : "−"}${fmt(r.amount)}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
     ${bad.map((it) => `<tr data-sid="${esc(it.id)}" class="dim"><td></td><td colspan="6" class="impdesc" title="${esc(it.text)}">Not a transaction: ${esc(String(it.text).slice(0, 90))}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
@@ -119,7 +124,7 @@ let smsPopTimer = null;
 const smsAutoBusy = new Set();
 async function smsAutoRun() {
   const { parsed } = smsPending();
-  for (const r of parsed.filter((x) => x.auto && !smsAutoBusy.has(x.id))) {
+  for (const r of parsed.filter((x) => x.auto && !x.dup2 && !smsAutoBusy.has(x.id))) {
     smsAutoBusy.add(r.id);
     try {
       if (!r.dup) await add("transactions", { date: r.date, type: r.type, dir: r.dir, amount: r.amount, note: String(r.note || "").trim().slice(0, 120), category: r.category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) }, "sms_" + r.id);
@@ -134,7 +139,7 @@ window.smsPopupCheck = function () {
     try { if (localStorage.getItem("sft_smspop") === "off") return; } catch {}
     if (document.getElementById("smsPop") || document.getElementById("editModal")) return;
     const { parsed } = smsPending();
-    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup && !r.auto);
+    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup && !r.dup2 && !r.auto);
     if (todo.length) smsPopupOpen(todo[0], todo.length);
   }, 900);
 };
