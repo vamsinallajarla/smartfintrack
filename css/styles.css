@@ -1118,3 +1118,10 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
   .smsbox tr.dim td:nth-child(2) { grid-column: 1; grid-row: 1; font-size: 12px; white-space: normal; }
   .smsbox tr.dim td:nth-child(3) { grid-column: 2; grid-row: 1; }
 }
+
+.snote { width: 100%; min-width: 180px; padding: 5px 8px; font-size: 12.5px; }
+.smspop { z-index: 120; }
+.smspop .card-title h3 { font: 600 19px "Fraunces", serif; }
+.smspop details summary { cursor: pointer; margin-bottom: 4px; }
+@media (max-width: 700px) { .smspop { align-items: end; } .smsbox .snote { font-size: 16px; } }
+@media (max-width: 700px) { .smspop .modal-grid { grid-template-columns: 1fr 1fr; gap: 8px; } .smspop .modal-grid label[style] { grid-column: 1 / -1; } }

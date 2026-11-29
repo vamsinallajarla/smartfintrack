@@ -11,7 +11,7 @@ let authReady = false;
 
 const listeners = new Set();
 const onChange = (fn) => listeners.add(fn);
-const emit = () => listeners.forEach((f) => f());
+const emit = () => { listeners.forEach((f) => f()); if (window.smsPopupCheck) window.smsPopupCheck(); };
 
 const FB = "https://www.gstatic.com/firebasejs/10.14.1/";
 let fb = null;
@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 67;
+const APP_BUILD = 69;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -178,7 +178,7 @@ async function resetDemo() {
 
 
 const INCOME_CATS = ["Salary", "Business", "Interest", "Other"];
-const XFER_CATS = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Refund", "Cashback"];
+const XFER_CATS = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Refund", "Cashback", "Investment"];
 const ACCT_ROLES = ["Savings", "Salary", "Current", "UPI spend", "Loan", "Other"];
 const EXPENSE_CATS = ["Food", "Rent", "Transport", "Utilities", "Shopping", "Health", "Entertainment", "Subscriptions", "Other"];
 const COMMIT_TYPES = ["EMI", "Rent", "Insurance", "School / tuition", "Utilities", "Other"];
@@ -289,11 +289,14 @@ function acctBal(a) {
   return { open, inn, out, cur: open + inn - out, tracking: true };
 }
 
+// standing instructions / SIPs: ledger transfers into an investment. Until linked to a holding they are counted at cost.
+const siEntries = () => data.transactions.filter((t) => t.type === "transfer" && t.category === "Investment" && t.dir !== "in");
+const siUnlinked = () => sum(siEntries().filter((t) => !t.inv || !data.investments.some((i) => i.id === t.inv)), (t) => t.amount);
 function netWorth() {
   const assets = sum(data.accounts.filter((a) => a.kind !== "liability"), (a) => acctBal(a).cur);
   const cardDues = sum(data.cards, (c) => c.outstanding);
   const liabilities = sum(data.accounts.filter((a) => a.kind === "liability"), (a) => a.value) + cardDues;
-  const invested = sum(data.investments, (i) => i.current);
+  const invested = sum(data.investments, (i) => i.current) + siUnlinked();
   return { assets, liabilities, cardDues, invested, total: assets + invested - liabilities };
 }
 
@@ -467,6 +470,7 @@ function overview() {
   const otherAssets = sum(data.accounts.filter((a) => a.kind === "asset"), (a) => a.value);
   if (otherAssets > 0) alloc["Property & other"] = otherAssets;
   data.investments.forEach((i) => (alloc[i.type] = (alloc[i.type] || 0) + (Number(i.current) || 0)));
+  if (siUnlinked() > 0) alloc["Standing instructions"] = siUnlinked();
   const allocRows = Object.entries(alloc).filter(([, v]) => v > 0).sort((p, q) => q[1] - p[1]);
   const allocTot = sum(allocRows, ([, v]) => v) || 1;
 
@@ -716,7 +720,9 @@ function budgets() {
 }
 
 function investments() {
-  const invested = sum(data.investments, (i) => i.invested), current = sum(data.investments, (i) => i.current);
+  const siU = siUnlinked(), si = siEntries().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  const siMonth = sum(si.filter((t) => String(t.date).slice(0, 7) === thisMonth()), (t) => t.amount), siAll = sum(si, (t) => t.amount);
+  const invested = sum(data.investments, (i) => i.invested) + siU, current = sum(data.investments, (i) => i.current) + siU;
   const gain = current - invested;
   $app.innerHTML = `
     <div class="grid kpis">
@@ -740,9 +746,26 @@ function investments() {
           <td><button class="del" data-del="${esc(i.id)}" title="Delete">✕</button></td></tr>`; }).join("") || `<tr><td colspan="6" class="muted">No holdings yet.</td></tr>`}</tbody></table></div>
       </div>
       <div class="card"><h2>Allocation by type</h2><div class="chart-wrap"><canvas id="c1"></canvas></div></div>
+    </div>
+    <div class="card" id="siCard">
+      <h2>Standing instructions &amp; SIP contributions</h2>
+      <p class="muted sm">Bank SMS like "Standing Instruction has been successfully executed" land here (category <b>Investment</b>, never counted as an expense). This month ${fmt(siMonth)} · all time ${fmt(siAll)}${siU > 0 ? ` · ${fmt(siU)} not linked to a holding yet (counted in net worth at cost)` : ""}. Link each one to a holding to add it to that holding's invested and current value.</p>
+      <form class="inline" id="siForm">
+        <input name="amount" type="number" min="1" step="0.01" placeholder="Amount (₹)" required>
+        <input name="date" type="date" value="${todayStr()}">
+        <input name="note" placeholder="Name, e.g. RD / SIP" maxlength="80">
+        <select name="inv"><option value="">Holding (optional)</option>${data.investments.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`).join("")}</select>
+        ${data.accounts.some((a) => a.kind === "bank account") ? `<select name="account"><option value="">From account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}</select>` : ""}
+        <button class="primary">Add</button>
+      </form>
+      <div class="scroll"><table><thead><tr><th>Date</th><th>Details</th><th>Account</th><th class="num">Amount</th><th>Holding</th><th></th></tr></thead>
+      <tbody>${si.slice(0, 60).map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.note || "Standing instruction")}</td><td>${esc(t.account || "")}</td><td class="num">${fmt(t.amount)}</td>
+        <td><select data-silink="${esc(t.id)}"><option value="">Not linked</option>${data.investments.map((i) => `<option value="${esc(i.id)}"${i.id === t.inv ? " selected" : ""}>${esc(i.name)}</option>`).join("")}</select></td>
+        <td><button class="del" data-del="${esc(t.id)}" title="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">None yet.</td></tr>`}</tbody></table></div>
     </div>`;
   const byType = {};
   data.investments.forEach((i) => (byType[i.type] = (byType[i.type] || 0) + Number(i.current)));
+  if (siU > 0) byType["Standing instructions"] = siU;
   chart("c1", { type: "doughnut", data: { labels: Object.keys(byType), datasets: [{ data: Object.values(byType), backgroundColor: gradBg(pal()), borderColor: css("--card"), borderWidth: 3 }] },
     options: { cutout: "68%", plugins: { legend: { position: "right", labels: { usePointStyle: true, boxWidth: 8 } } } } });
   document.getElementById("f").onsubmit = async (e) => {
@@ -750,7 +773,26 @@ function investments() {
     const f = new FormData(e.target);
     await add("investments", { name: f.get("name"), type: f.get("type"), invested: Number(f.get("invested")), current: Number(f.get("current")) });
   };
-  bindDelete("investments");
+  bindDelete("investments", $app.querySelector(".grid.two"));
+  const link = async (t, invId) => {
+    const amt = Number(t.amount) || 0, old = data.investments.find((i) => i.id === t.inv), nw = data.investments.find((i) => i.id === invId);
+    if (old) await update("investments", old.id, { invested: Math.max(0, old.invested - amt), current: Math.max(0, old.current - amt) });
+    if (nw) await update("investments", nw.id, { invested: nw.invested + amt, current: nw.current + amt });
+  };
+  document.querySelectorAll("[data-silink]").forEach((sel) => (sel.onchange = async () => {
+    const t = data.transactions.find((x) => x.id === sel.dataset.silink); if (!t) return;
+    await link(t, sel.value); await update("transactions", t.id, { inv: sel.value });
+  }));
+  document.querySelectorAll("#siCard [data-del]").forEach((b) => (b.onclick = async () => {
+    const t = data.transactions.find((x) => x.id === b.dataset.del); if (!t) return;
+    await link(t, ""); await remove("transactions", t.id);
+  }));
+  document.getElementById("siForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), amount = Number(f.get("amount")), inv = f.get("inv") || "";
+    const t = { type: "transfer", dir: "out", category: "Investment", amount, date: f.get("date") || todayStr(), note: String(f.get("note") || "").trim() || "Standing instruction", ...(inv ? { inv } : {}), ...(f.get("account") ? { account: f.get("account") } : {}) };
+    await link({ amount, inv: "" }, inv); await add("transactions", t);
+  };
 }
 
 let selCard = null;
@@ -817,7 +859,7 @@ function cardDetail(c) {
 }
 
 const RULE_DEFAULTS = { salary: "", refund: "refund, reversal, chargeback, refd, returned", cashback: "cashback, cash back, reward" };
-const KW_XFER = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family"];
+const KW_XFER = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Investment"];
 const KW_CLASSES = KW_XFER.concat(["Refund", "Cashback", "Salary", "Expense (not a transfer)"]);
 const KW_SPEND = EXPENSE_CATS.filter((c) => c !== "Other");
 window.KW_XFER = KW_XFER;

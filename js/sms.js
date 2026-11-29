@@ -16,9 +16,10 @@ function smsParse(text, at) {
   const am = t.match(/(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) || t.match(/\b(?:debit|credit)(?:ed)?\s+(?:by|with|for)\s*([\d,]+(?:\.\d{1,2})?)/i);
   if (!am) return null;
   const amount = Number(am[1].replace(/,/g, ""));
+  const si = /standing instruction/i.test(t) && /executed|successful|processed/i.test(t) && !/fail|unsuccess|not (?:been )?(?:executed|processed)|insufficient|reject|declin/i.test(t);
   const inIdx = t.search(/\b(credited|credit(?!\s*card)|received|deposited|refund(?:ed)?)\b/i), outIdx = t.search(/\b(debited|debit|sent|spent|withdrawn|paid|purchase|transferred)\b/i);
-  if (!(amount > 0) || (inIdx < 0 && outIdx < 0)) return null;
-  const dir = inIdx >= 0 && (outIdx < 0 || inIdx < outIdx) ? "in" : "out";
+  if (!(amount > 0) || (inIdx < 0 && outIdx < 0 && !si)) return null;
+  const dir = si ? "out" : inIdx >= 0 && (outIdx < 0 || inIdx < outIdx) ? "in" : "out";
   const bank = /kotak/i.test(t) ? "Kotak" : /axis/i.test(t) ? "Axis" : /\bsbi\b/i.test(t) ? "SBI" : /icici/i.test(t) ? "ICICI" : /hdfc/i.test(t) ? "HDFC" : /\bidfc/i.test(t) ? "IDFC" : "Bank";
   const am2 = t.match(/(?:[Xx*]{1,}|\bXX)(\d{3,4})\b/) || t.match(/\b(?:a\/?c|acct|account)\s*(?:no\.?)?\s*(\d{3,4})\b/i);
   const digits = am2 ? am2[1] : "";
@@ -28,7 +29,8 @@ function smsParse(text, at) {
   const refNum = (ref.match(/\d{9,}/) || [""])[0];
   const mode = /\bUPI\b/i.test(t) ? "UPI" : /\bIMPS\b/i.test(t) ? "IMPS" : /\bNEFT\b/i.test(t) ? "NEFT" : /\bRTGS\b/i.test(t) ? "RTGS" : /\bATM\b/i.test(t) ? "ATM" : /\bcard\b/i.test(t) ? "Card" : "Bank";
   let cp = "", m;
-  if ((m = t.match(/\btrf to\s+(.+?)\s+ref/i))) cp = m[1];
+  if (si && (m = t.match(/\b(?:to|towards|in favou?r of|beneficiary)\s+(.+?)(?:\s+(?:on|dated|ref|from|has|a\/c|ac)\b|[.;,]|$)/i))) cp = m[1];
+  else if ((m = t.match(/\btrf to\s+(.+?)\s+ref/i))) cp = m[1];
   else if (dir === "out" && (m = t.match(/\bto\s+(.+?)\s+on\s+\d/i))) cp = m[1];
   else if (dir === "in" && (m = t.match(/\bfrom\s+(.+?)\s+(?:in your|on\s+\d)/i))) cp = m[1];
   else if ((m = t.match(/;\s*(.+?)\s+(?:credited|debited)\b/i))) cp = m[1];
@@ -37,14 +39,15 @@ function smsParse(text, at) {
   else if ((m = t.match(/\bat\s+([A-Za-z0-9 .&'-]{3,30}?)\s+(?:on|using|via)\b/i))) cp = m[1];
   cp = cp.replace(/\s+/g, " ").trim();
   const rev = /reversal|refund/i.test(t);
-  const note = rev ? `${mode} reversal of txn${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
-  return { date: smsDate(t, at), type: dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: "Other", ref: refNum, raw: t };
+  const note = si ? `Standing instruction${cp ? " · " + cp : ""}${refNum ? " · ref " + refNum : ""}` : rev ? `${mode} reversal of txn${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
+  return { date: smsDate(t, at), type: si ? "transfer" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
 }
 // classify like a statement import: own accounts / phone numbers / salary vs other credits
 function smsClassify(rows) {
   impMarkTransfers(rows);
   rows.forEach((r) => {
-    if (r.xfer) { r.type = "transfer"; r.category = r.xcat; }
+    if (r.si) { r.type = "transfer"; r.category = "Investment"; } // standing instruction = money moved into an investment
+    else if (r.xfer) { r.type = "transfer"; r.category = r.xcat; }
     else r.category = impGuess(r.note, r.type);
   });
   return rows;
@@ -61,10 +64,10 @@ window.smsCard = function () {
   if (!(data.inbox || []).length) return "";
   const { parsed, bad } = smsPending();
   const cats = (ty) => (ty === "income" ? INCOME_CATS : ty === "transfer" ? XFER_CATS : EXPENSE_CATS);
-  return `<div class="card smsbox" id="smsBox"><h2 class="h2row">Pending from SMS (${parsed.length + bad.length}) <span><button type="button" class="ghost sm" id="smsAll">Accept all</button> <button type="button" class="ghost sm" id="smsIgnoreAll">Ignore all</button></span></h2>
+  return `<div class="card smsbox" id="smsBox"><h2 class="h2row">Pending from SMS (${parsed.length + bad.length}) <span><button type="button" class="ghost sm" id="smsPopT" title="Pop up when a new bank SMS transaction arrives"></button> <button type="button" class="ghost sm" id="smsAll">Accept all</button> <button type="button" class="ghost sm" id="smsIgnoreAll">Ignore all</button></span></h2>
     <p class="muted sm">Read from your bank SMS. Own-account, phone-number, salary and refund rules are applied. Check, then accept.</p>
     <div class="scroll"><table><thead><tr><th></th><th>Date</th><th>Account</th><th>Details</th><th>Type</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-    ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}">${esc(r.note)}${r.dup ? ' <span class="pill">already in ledger</span>' : ""}</td>
+    ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}"><input data-sn class="snote" value="${esc(r.note)}" maxlength="120" placeholder="Note">${r.dup ? ' <span class="pill">already in ledger</span>' : ""}</td>
       <td><select data-st>${opts(["expense", "income", "transfer"], r.type)}</select></td><td><select data-sk>${opts(cats(r.type), r.category)}</select></td>
       <td class="num ${r.dir === "in" ? "good" : ""}">${r.dir === "in" ? "+" : "−"}${fmt(r.amount)}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
     ${bad.map((it) => `<tr data-sid="${esc(it.id)}" class="dim"><td></td><td colspan="6" class="impdesc" title="${esc(it.text)}">Not a transaction: ${esc(String(it.text).slice(0, 90))}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
@@ -84,11 +87,60 @@ window.smsBind = function (root) {
     for (const tr of rows) {
       const r = byId[tr.dataset.sid]; if (!r) continue;
       const type = tr.querySelector("[data-st]").value, category = tr.querySelector("[data-sk]").value;
-      await add("transactions", { date: r.date, type, dir: r.dir, amount: r.amount, note: r.note.slice(0, 120), category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) });
+      await add("transactions", { date: r.date, type, dir: r.dir, amount: r.amount, note: (tr.querySelector("[data-sn]")?.value || r.note).trim().slice(0, 120), category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) });
       await remove("inbox", r.id);
     }
   };
+  const popT = box.querySelector("#smsPopT"), popOn = () => { try { return localStorage.getItem("sft_smspop") !== "off"; } catch { return true; } };
+  popT.textContent = popOn() ? "🔔 Popup on" : "🔕 Popup off";
+  popT.onclick = () => { try { localStorage.setItem("sft_smspop", popOn() ? "off" : "on"); } catch {} popT.textContent = popOn() ? "🔔 Popup on" : "🔕 Popup off"; if (popOn()) { smsSeen.clear(); window.smsPopupCheck(); } };
   box.querySelector("#smsAll").onclick = () => accept([...box.querySelectorAll("tr[data-sid]")].filter((tr) => tr.querySelector("[data-sc]")?.checked));
   box.querySelector("#smsIgnoreAll").onclick = async () => { if (!confirm("Ignore all pending SMS?")) return; for (const it of data.inbox.slice()) await remove("inbox", it.id); };
 };
+
+// ---- popup: a new bank-SMS transaction asks to be confirmed (and edited) right away ----
+const smsSeen = new Set();
+let smsPopTimer = null;
+window.smsPopupCheck = function () {
+  clearTimeout(smsPopTimer);
+  smsPopTimer = setTimeout(() => {
+    try { if (localStorage.getItem("sft_smspop") === "off") return; } catch {}
+    if (document.getElementById("smsPop") || document.getElementById("editModal")) return;
+    const { parsed } = smsPending();
+    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup);
+    if (todo.length) smsPopupOpen(todo[0], todo.length);
+  }, 900);
+};
+function smsPopupOpen(r, left) {
+  const cats = (ty) => (ty === "income" ? INCOME_CATS : ty === "transfer" ? XFER_CATS : EXPENSE_CATS);
+  const accs = [...new Set([r.account, ...(data.accounts || []).filter((a) => a.kind === "bank account").map((a) => a.name)])].filter(Boolean);
+  const m = document.createElement("div"); m.id = "smsPop"; m.className = "modal smspop";
+  m.innerHTML = `<form class="modal-box card"><div class="card-title"><h3>${r.si ? "Standing instruction" : r.dir === "in" ? "Money received" : "Money spent"} · ${fmt(r.amount)}</h3>${left > 1 ? `<span class="muted sm">${left} waiting</span>` : ""}</div>
+    <p class="muted sm">New bank SMS · ${esc(r.date)} · ${esc(r.account)}</p>
+    <div class="modal-grid">
+      <label>Type<select name="type">${opts(["expense", "income", "transfer"], r.type)}</select></label>
+      <label>Category<select name="cat">${opts(cats(r.type), r.category)}</select></label>
+      <label>Amount (₹)<input name="amount" type="number" step="0.01" min="0.01" value="${esc(r.amount)}" required></label>
+      <label>Date<input name="date" type="date" value="${esc(r.date)}" required></label>
+      <label style="grid-column:1/-1">Note<input name="note" maxlength="120" value="${esc(r.note)}" placeholder="What was this for?"></label>
+      <label style="grid-column:1/-1">Account<select name="account">${opts(accs, r.account)}</select></label>
+    </div>
+    <details class="sm muted"><summary>Original SMS</summary><div style="margin-top:6px;white-space:pre-wrap">${esc(r.raw)}</div></details>
+    <div class="modal-acts"><button type="button" class="ghost" data-later>Later</button><button type="button" class="ghost" data-ign>Ignore</button><button class="primary">Add to ledger</button></div></form>`;
+  document.body.appendChild(m);
+  const f = m.querySelector("form"), done = () => { m.remove(); window.smsPopupCheck(); };
+  f.type.onchange = () => { f.cat.innerHTML = opts(cats(f.type.value), f.type.value === "transfer" ? "Own account" : "Other"); };
+  m.querySelector("[data-later]").onclick = () => { smsSeen.add(r.id); done(); };
+  m.querySelector("[data-ign]").onclick = async () => { smsSeen.add(r.id); await remove("inbox", r.id); done(); };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const ty = f.type.value, amt = Number(f.amount.value);
+    if (!(amt > 0)) return;
+    smsSeen.add(r.id);
+    await add("transactions", { date: f.date.value || r.date, type: ty, dir: ty === "income" ? "in" : ty === "expense" ? "out" : r.dir, amount: amt, note: f.note.value.trim().slice(0, 120), category: f.cat.value, account: f.account.value, src: "sms", raw: String(r.raw || "").slice(0, 300) });
+    await remove("inbox", r.id);
+    done();
+  };
+  setTimeout(() => f.note.focus(), 50);
+}
 window.smsParse = smsParse;
