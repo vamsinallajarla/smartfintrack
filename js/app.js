@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 69;
+const APP_BUILD = 71;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -180,7 +180,7 @@ async function resetDemo() {
 const INCOME_CATS = ["Salary", "Business", "Interest", "Other"];
 const XFER_CATS = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Refund", "Cashback", "Investment"];
 const ACCT_ROLES = ["Savings", "Salary", "Current", "UPI spend", "Loan", "Other"];
-const EXPENSE_CATS = ["Food", "Rent", "Transport", "Utilities", "Shopping", "Health", "Entertainment", "Subscriptions", "Other"];
+const EXPENSE_CATS = ["Food", "Rent", "Transport", "Utilities", "Shopping", "Health", "Entertainment", "Subscriptions", "Investment", "Other"];
 const COMMIT_TYPES = ["EMI", "Rent", "Insurance", "School / tuition", "Utilities", "Other"];
 const INV_TYPES = ["Stock", "Mutual Fund", "FD", "RD", "Fixed Income", "Gold", "Crypto", "Other"];
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
@@ -274,8 +274,11 @@ function txAccount(t) {
   const label = String(t.account || "").trim().toLowerCase(); if (!label) return null;
   const banks = data.accounts.filter((a) => a.kind === "bank account");
   const byName = banks.find((x) => String(x.name).trim().toLowerCase() === label); if (byName) return byName;
-  const d = acctDigits(label); if (!d) return null;
-  return banks.find((x) => String(x.match || "").split(/[,;\n]/).some((m) => m.trim().length >= 3 && m.trim().endsWith(d.slice(-3)))) || null;
+  const d = acctDigits(label);
+  const bankWord = label.replace(/[••·\d\s*xX-]+$/g, "").trim(); // "sbi ••1234" -> "sbi"
+  const byBank = () => { const m = bankWord.length >= 3 ? banks.filter((x) => String(x.name).toLowerCase().includes(bankWord)) : []; return m.length === 1 ? m[0] : null; };
+  if (!d) return byBank();
+  return banks.find((x) => String(x.match || "").split(/[,;\n]/).some((m) => m.trim().length >= 3 && m.trim().endsWith(d.slice(-3)))) || byBank();
 }
 function acctBal(a) {
   const open = Number(a.value) || 0;
@@ -290,7 +293,7 @@ function acctBal(a) {
 }
 
 // standing instructions / SIPs: ledger transfers into an investment. Until linked to a holding they are counted at cost.
-const siEntries = () => data.transactions.filter((t) => t.type === "transfer" && t.category === "Investment" && t.dir !== "in");
+const siEntries = () => data.transactions.filter((t) => (t.type === "transfer" || t.type === "expense") && t.category === "Investment" && t.dir !== "in");
 const siUnlinked = () => sum(siEntries().filter((t) => !t.inv || !data.investments.some((i) => i.id === t.inv)), (t) => t.amount);
 function netWorth() {
   const assets = sum(data.accounts.filter((a) => a.kind !== "liability"), (a) => acctBal(a).cur);
@@ -749,7 +752,7 @@ function investments() {
     </div>
     <div class="card" id="siCard">
       <h2>Standing instructions &amp; SIP contributions</h2>
-      <p class="muted sm">Bank SMS like "Standing Instruction has been successfully executed" land here (category <b>Investment</b>, never counted as an expense). This month ${fmt(siMonth)} · all time ${fmt(siAll)}${siU > 0 ? ` · ${fmt(siU)} not linked to a holding yet (counted in net worth at cost)` : ""}. Link each one to a holding to add it to that holding's invested and current value.</p>
+      <p class="muted sm">Bank SMS like "Standing Instruction has been successfully executed" land here (category <b>Investment</b>). Each one is money out of your bank account and, once linked, money into the holding. This month ${fmt(siMonth)} · all time ${fmt(siAll)}${siU > 0 ? ` · ${fmt(siU)} not linked to a holding yet (counted in net worth at cost)` : ""}. Link each one to a holding to add it to that holding's invested and current value.</p>
       <form class="inline" id="siForm">
         <input name="amount" type="number" min="1" step="0.01" placeholder="Amount (₹)" required>
         <input name="date" type="date" value="${todayStr()}">
@@ -790,7 +793,7 @@ function investments() {
   document.getElementById("siForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target), amount = Number(f.get("amount")), inv = f.get("inv") || "";
-    const t = { type: "transfer", dir: "out", category: "Investment", amount, date: f.get("date") || todayStr(), note: String(f.get("note") || "").trim() || "Standing instruction", ...(inv ? { inv } : {}), ...(f.get("account") ? { account: f.get("account") } : {}) };
+    const t = { type: "expense", dir: "out", category: "Investment", amount, date: f.get("date") || todayStr(), note: String(f.get("note") || "").trim() || "Standing instruction", ...(inv ? { inv } : {}), ...(f.get("account") ? { account: f.get("account") } : {}) };
     await link({ amount, inv: "" }, inv); await add("transactions", t);
   };
 }
@@ -859,7 +862,7 @@ function cardDetail(c) {
 }
 
 const RULE_DEFAULTS = { salary: "", refund: "refund, reversal, chargeback, refd, returned", cashback: "cashback, cash back, reward" };
-const KW_XFER = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family", "Investment"];
+const KW_XFER = ["Own account", "Loan repayment", "Card bill", "FD / RD", "From friends/family"];
 const KW_CLASSES = KW_XFER.concat(["Refund", "Cashback", "Salary", "Expense (not a transfer)"]);
 const KW_SPEND = EXPENSE_CATS.filter((c) => c !== "Other");
 window.KW_XFER = KW_XFER;

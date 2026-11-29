@@ -10,6 +10,10 @@ function smsDate(t, at) {
   const d = at ? new Date(at) : new Date();
   return isNaN(d) ? new Date().toISOString().slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+// every category, grouped; the value carries its type ("transfer:Investment") so picking a category also sets the type
+const smsAllCats = (sel) => [["Expense", EXPENSE_CATS, "expense"], ["Income", INCOME_CATS, "income"], ["Transfer / investment", XFER_CATS, "transfer"]]
+  .map(([l, list, ty]) => `<optgroup label="${l}">${list.map((c) => `<option value="${ty}:${esc(c)}"${sel === ty + ":" + c ? " selected" : ""}>${esc(c)}</option>`).join("")}</optgroup>`).join("");
+const smsSplit = (v) => { const i = String(v).indexOf(":"); return [String(v).slice(0, i), String(v).slice(i + 1)]; };
 function smsParse(text, at) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   if (!t || /\b(otp|one[- ]time password|verification code)\b|mandate|autopay|scheduled|cancel+ed|please ensure/i.test(t)) return null;
@@ -40,13 +44,13 @@ function smsParse(text, at) {
   cp = cp.replace(/\s+/g, " ").trim();
   const rev = /reversal|refund/i.test(t);
   const note = si ? `Standing instruction${cp ? " · " + cp : ""}${refNum ? " · ref " + refNum : ""}` : rev ? `${mode} reversal of txn${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
-  return { date: smsDate(t, at), type: si ? "transfer" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
+  return { date: smsDate(t, at), type: si ? "expense" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
 }
 // classify like a statement import: own accounts / phone numbers / salary vs other credits
 function smsClassify(rows) {
   impMarkTransfers(rows);
   rows.forEach((r) => {
-    if (r.si) { r.type = "transfer"; r.category = "Investment"; } // standing instruction = money moved into an investment
+    if (r.si) { r.type = "expense"; r.category = "Investment"; } // standing instruction: debits the bank account, adds to a holding once linked
     else if (r.xfer) { r.type = "transfer"; r.category = r.xcat; }
     else r.category = impGuess(r.note, r.type);
   });
@@ -68,7 +72,7 @@ window.smsCard = function () {
     <p class="muted sm">Read from your bank SMS. Own-account, phone-number, salary and refund rules are applied. Check, then accept.</p>
     <div class="scroll"><table><thead><tr><th></th><th>Date</th><th>Account</th><th>Details</th><th>Type</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead><tbody>
     ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}"><input data-sn class="snote" value="${esc(r.note)}" maxlength="120" placeholder="Note">${r.dup ? ' <span class="pill">already in ledger</span>' : ""}</td>
-      <td><select data-st>${opts(["expense", "income", "transfer"], r.type)}</select></td><td><select data-sk>${opts(cats(r.type), r.category)}</select></td>
+      <td><select data-st>${opts(["expense", "income", "transfer"], r.type)}</select></td><td><select data-sk>${smsAllCats(r.type + ":" + r.category)}</select></td>
       <td class="num ${r.dir === "in" ? "good" : ""}">${r.dir === "in" ? "+" : "−"}${fmt(r.amount)}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
     ${bad.map((it) => `<tr data-sid="${esc(it.id)}" class="dim"><td></td><td colspan="6" class="impdesc" title="${esc(it.text)}">Not a transaction: ${esc(String(it.text).slice(0, 90))}</td><td><button class="del" data-sx title="Ignore">✕</button></td></tr>`).join("")}
     </tbody></table></div></div>`;
@@ -80,13 +84,14 @@ window.smsBind = function (root) {
   box.querySelectorAll("tr[data-sid]").forEach((tr) => {
     const r = byId[tr.dataset.sid];
     const st = tr.querySelector("[data-st]"), sk = tr.querySelector("[data-sk]");
-    if (st) st.onchange = () => { sk.innerHTML = opts(cats(st.value), st.value === "transfer" ? "Own account" : "Other"); };
+    if (st) st.onchange = () => { sk.innerHTML = smsAllCats(st.value + ":" + (st.value === "transfer" ? "Own account" : "Other")); };
+    if (sk) sk.onchange = () => { st.value = smsSplit(sk.value)[0]; };
     tr.querySelector("[data-sx]").onclick = () => remove("inbox", tr.dataset.sid);
   });
   const accept = async (rows) => {
     for (const tr of rows) {
       const r = byId[tr.dataset.sid]; if (!r) continue;
-      const type = tr.querySelector("[data-st]").value, category = tr.querySelector("[data-sk]").value;
+      const [type, category] = smsSplit(tr.querySelector("[data-sk]").value);
       await add("transactions", { date: r.date, type, dir: r.dir, amount: r.amount, note: (tr.querySelector("[data-sn]")?.value || r.note).trim().slice(0, 120), category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) });
       await remove("inbox", r.id);
     }
@@ -118,8 +123,7 @@ function smsPopupOpen(r, left) {
   m.innerHTML = `<form class="modal-box card"><div class="card-title"><h3>${r.si ? "Standing instruction" : r.dir === "in" ? "Money received" : "Money spent"} · ${fmt(r.amount)}</h3>${left > 1 ? `<span class="muted sm">${left} waiting</span>` : ""}</div>
     <p class="muted sm">New bank SMS · ${esc(r.date)} · ${esc(r.account)}</p>
     <div class="modal-grid">
-      <label>Type<select name="type">${opts(["expense", "income", "transfer"], r.type)}</select></label>
-      <label>Category<select name="cat">${opts(cats(r.type), r.category)}</select></label>
+      <label style="grid-column:1/-1">Category (sets the type: expense, income or transfer)<select name="cat">${smsAllCats(r.type + ":" + r.category)}</select></label>
       <label>Amount (₹)<input name="amount" type="number" step="0.01" min="0.01" value="${esc(r.amount)}" required></label>
       <label>Date<input name="date" type="date" value="${esc(r.date)}" required></label>
       <label style="grid-column:1/-1">Note<input name="note" maxlength="120" value="${esc(r.note)}" placeholder="What was this for?"></label>
@@ -129,15 +133,14 @@ function smsPopupOpen(r, left) {
     <div class="modal-acts"><button type="button" class="ghost" data-later>Later</button><button type="button" class="ghost" data-ign>Ignore</button><button class="primary">Add to ledger</button></div></form>`;
   document.body.appendChild(m);
   const f = m.querySelector("form"), done = () => { m.remove(); window.smsPopupCheck(); };
-  f.type.onchange = () => { f.cat.innerHTML = opts(cats(f.type.value), f.type.value === "transfer" ? "Own account" : "Other"); };
   m.querySelector("[data-later]").onclick = () => { smsSeen.add(r.id); done(); };
   m.querySelector("[data-ign]").onclick = async () => { smsSeen.add(r.id); await remove("inbox", r.id); done(); };
   f.onsubmit = async (e) => {
     e.preventDefault();
-    const ty = f.type.value, amt = Number(f.amount.value);
+    const [ty, cat] = smsSplit(f.cat.value), amt = Number(f.amount.value);
     if (!(amt > 0)) return;
     smsSeen.add(r.id);
-    await add("transactions", { date: f.date.value || r.date, type: ty, dir: ty === "income" ? "in" : ty === "expense" ? "out" : r.dir, amount: amt, note: f.note.value.trim().slice(0, 120), category: f.cat.value, account: f.account.value, src: "sms", raw: String(r.raw || "").slice(0, 300) });
+    await add("transactions", { date: f.date.value || r.date, type: ty, dir: ty === "income" ? "in" : ty === "expense" ? "out" : r.dir, amount: amt, note: f.note.value.trim().slice(0, 120), category: cat, account: f.account.value, src: "sms", raw: String(r.raw || "").slice(0, 300) });
     await remove("inbox", r.id);
     done();
   };
