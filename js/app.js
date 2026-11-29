@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 78;
+const APP_BUILD = 79;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -164,6 +164,7 @@ async function remove(col, id) {
   await fbWrite("delete from " + col, () => fb.deleteDoc(fb.doc(fb.db, "users", user.uid, col, id)));
 }
 async function update(col, id, patch) {
+  if (col === "transactions" && !(data.transactions.find((r) => r.id === id) || {}).ts) patch = { ...patch, ts: new Date().toISOString() }; // saving an old entry stamps it as "entered now"
   if (col === "accounts" && ("asof" in patch || "value" in patch)) { // remember when the balance was set (only meaningful if set today)
     const cur = data.accounts.find((r) => r.id === id) || {}, as = "asof" in patch ? patch.asof : cur.asof;
     patch = { ...patch, asofAt: as && as === todayStr() ? new Date().toISOString() : null };
