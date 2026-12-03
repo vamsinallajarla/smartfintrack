@@ -200,19 +200,23 @@ function impMarkOtherCredits(all) {
   });
 }
 
-// merge every file's rows; flag rows already in the ledger (date + type + amount), honouring multiplicity
+// merge every file's rows; flag rows already in the ledger: same bank reference number, or same direction + amount on the same day
+// (then a day either side, for late-night / next-day settlement), honouring multiplicity
 function impMerge() {
   const all = imp.files.flatMap((f) => f.items);
   const seen = {};
   data.transactions.forEach((t) => { const k = `${t.date}|${t.dir || (t.type === "income" ? "in" : "out")}|${Number(t.amount).toFixed(2)}`; seen[k] = (seen[k] || 0) + 1; });
-  const key = (t) => `${t.date}|${t.dir}|${t.amount.toFixed(2)}`;
-  all.filter((t) => t.checked && t.dup).forEach((t) => { if (seen[key(t)] > 0) seen[key(t)]--; });
+  const refsOf = (x) => String(x || "").match(/\b\d{9,}\b/g) || [];
+  const ledgerRefs = new Set(); data.transactions.forEach((t) => [...refsOf(t.note), ...refsOf(t.raw)].forEach((r) => ledgerRefs.add(r)));
+  const shift = (d, n) => { const x = new Date(d + "T00:00:00"); x.setDate(x.getDate() + n); return isoDate(x); };
+  const keyAt = (t, d) => `${d}|${t.dir}|${t.amount.toFixed(2)}`;
+  const take = (t, near) => { for (const d of near ? [shift(t.date, -1), shift(t.date, 1)] : [t.date]) { const k = keyAt(t, d); if (seen[k] > 0) { seen[k]--; return true; } } return false; };
+  all.filter((t) => t.checked && t.dup).forEach((t) => { if (!take(t, false)) take(t, true); });
   impMarkTransfers(all);
-  all.filter((t) => !t.checked).forEach((t) => {
-    t.checked = true;
-    if (seen[key(t)] > 0) { seen[key(t)]--; t.dup = true; } else t.dup = false;
-    t.on = !t.dup;
-  });
+  const fresh = all.filter((t) => !t.checked);
+  fresh.forEach((t) => { t.checked = true; t.dup = refsOf(t.note).some((r) => ledgerRefs.has(r)); if (t.dup) { if (!take(t, false)) take(t, true); } else if (take(t, false)) t.dup = true; }); // pass 1: reference number or same day
+  fresh.filter((t) => !t.dup).forEach((t) => { if (take(t, true)) t.dup = true; });                                                                                  // pass 2: a day either side
+  fresh.forEach((t) => { t.on = !t.dup; });
   all.forEach((t) => { // flagged rows become Transfers (own calculation) unless the user changed the type by hand
     if (t.touched) return;
     if (t.xfer && t.type !== "transfer") { t.type = "transfer"; t.category = t.xcat; t.auto = true; }
@@ -424,7 +428,7 @@ function impStep2() {
       </details>`).join("")}
       <button type="button" class="ghost sm" id="impMore">+ Add more files</button><input type="file" id="impMoreIn" accept=".csv,.txt,.xlsx,.xls,.pdf" multiple hidden>
     </div>
-    <p class="muted sm">${items.length} transaction${items.length === 1 ? "" : "s"} from ${imp.files.length} file${imp.files.length === 1 ? "" : "s"}${dups ? ` · <b>${dups} already in your ledger</b> (unticked)` : ""}${nx ? ` · <b>${nx} own-account transfer${nx === 1 ? "" : "s"}</b> (kept out of income &amp; expenses; change Type to override)` : ""}</p>
+    <p class="muted sm">${items.length} transaction${items.length === 1 ? "" : "s"} from ${imp.files.length} file${imp.files.length === 1 ? "" : "s"}${dups ? ` · <b>${dups} already in your ledger</b> (auto-added or typed; skipped)` : ""} · <b>${items.length - dups} missing from your ledger</b> (will be added)${nx ? ` · <b>${nx} own-account transfer${nx === 1 ? "" : "s"}</b> (kept out of income &amp; expenses; change Type to override)` : ""}</p>
     <datalist id="impAccts">${(data.accounts || []).map((a) => `<option value="${esc(a.name)}">`).join("")}</datalist>
     ${items.length ? `<div class="scroll impscroll"><table class="imptable"><thead><tr><th><input type="checkbox" id="impAll" ${on.length === items.length ? "checked" : ""}></th><th>Date</th>${multi ? "<th>Account</th>" : ""}<th>Type</th><th>Category</th><th>Description</th><th class="num">Amount</th></tr></thead>
       <tbody>${shown.map((t, i) => `<tr class="${t.dup ? "dup" : ""}"><td><input type="checkbox" data-on="${i}" ${t.on ? "checked" : ""}></td><td>${esc(t.date)}</td>${multi ? `<td class="muted">${esc(t.account)}</td>` : ""}

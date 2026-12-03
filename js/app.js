@@ -2,7 +2,7 @@
 
 const firebaseConfig = window.firebaseConfig;
 const configured = !!(firebaseConfig && firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_"));
-const mode = configured ? "firebase" : "demo";
+const mode = configured && !/[?&]demo=1\b/.test(location.search) ? "firebase" : "demo"; // add ?demo=1 to the address to try the app with sample data only
 
 const COLS = ["transactions", "budgets", "investments", "accounts", "goals", "cards", "subs", "commitments", "planning", "rules", "inbox"];
 const data = { transactions: [], budgets: [], investments: [], accounts: [], goals: [], cards: [], subs: [], commitments: [], planning: [], rules: [], inbox: [] };
@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 82;
+const APP_BUILD = 88;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -223,12 +223,15 @@ const inSel = (t) => {
   if (F.mode === "year") return d.slice(0, 4) === F.year;
   return (!F.from || d >= F.from) && (!F.to || d <= F.to);
 };
-// carry-forward: whatever was left (income minus expenses) in all earlier months rolls into the selected period
+// carry-forward: a surplus left in earlier months rolls into the selected period; a shortfall (negative month) is not carried
 const periodStart = () => (F.mode === "month" ? F.month + "-01" : F.mode === "year" ? F.year + "-01-01" : F.mode === "range" ? F.from || "" : "");
 const ADJ_CAT = "Balance adjustment";
 const adjAmt = (t) => (t.dir === "in" ? 1 : -1) * (Number(t.amount) || 0);
 const flowAmt = (t) => (t.type === "adjust" ? adjAmt(t) : (t.type === "income" ? 1 : -1) * (Number(t.amount) || 0));
-const carryForward = () => { const st = periodStart(); if (!st) return 0; return sum(data.transactions.filter((t) => String(t.date) < st && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt); };
+const carryRaw = (st = periodStart(), extra = []) => { const by = {}; data.transactions.concat(extra).forEach((t) => { if (String(t.date) < st && (t.type === "income" || t.type === "expense" || t.type === "adjust")) { const m = String(t.date).slice(0, 7); by[m] = (by[m] || 0) + flowAmt(t); } }); return by; };
+// rolls month by month: a surplus carries into the next month, a shortfall is not carried (the balance restarts from 0)
+const carryForward = (st = periodStart(), extra = []) => { if (!st) return 0; const by = carryRaw(st, extra); let bal = 0; Object.keys(by).sort().forEach((m) => { bal = Math.max(0, Math.round((bal + by[m]) * 100) / 100); }); return bal; };
+const carryDropped = () => { const st = periodStart(); if (!st) return 0; const raw = Math.round(Object.values(carryRaw(st)).reduce((a, b) => a + b, 0) * 100) / 100; return Math.max(0, Math.round((carryForward() - raw) * 100) / 100); }; // shortfall not carried forward
 const adjInPeriod = () => sum(data.transactions.filter((t) => t.type === "adjust" && inSel(t)), adjAmt);
 const bankTotal = () => sum(data.accounts.filter((a) => a.kind === "bank account"), (a) => acctBal(a).cur);
 const budgetMonth = () => (F.mode === "month" ? F.month : thisMonth());
@@ -430,7 +433,10 @@ async function adjustToBank() {
   const [y, m] = F.month.split("-").map(Number), d = new Date(y, m - 1, 0); // last day of the previous month
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   if (!confirm(`Add a ${fmt(Math.abs(diff))} adjustment (${diff > 0 ? "money out" : "money in"}) dated ${date} so Balance available matches your bank balances (${fmt(bank)})?`)) return;
-  await add("transactions", { type: "adjust", dir: diff > 0 ? "out" : "in", category: ADJ_CAT, amount: Math.abs(diff), date, note: `Adjustment to match bank balances (${fmt(bank)})` });
+  const adj = { type: "adjust", dir: diff > 0 ? "out" : "in", category: ADJ_CAT, amount: Math.abs(diff), date, note: `Adjustment to match bank balances (${fmt(bank)})` };
+  const periodSum = sum(data.transactions.filter((t) => inSel(t) && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt);
+  if (Math.abs(carryForward(periodStart(), [adj]) + periodSum - bank) >= 1) adj.date = F.month + "-01"; // a shortfall month is not carried, so book it inside the selected month instead
+  await add("transactions", adj);
 }
 function overview() {
   const tx = data.transactions.filter(inSel);
@@ -548,7 +554,7 @@ function overview() {
     </div>
     <div class="d-kpis">
       ${kpi("Net worth", fmt(nw.total), `<span class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</span> vs last month`, spark(nwHist, "--c1"))}
-      ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
+      ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period${carryDropped() > 0 ? ` · ${fmt(carryDropped())} earlier shortfall not carried` : ""}`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
       ${kpi("Emergency fund", reserveM.toFixed(1), "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
@@ -642,7 +648,7 @@ function transactions() {
         ${data.accounts.some((a) => a.kind === "bank account") ? `<select name="account" title="Which bank account (updates its balance)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}</select>` : ""}
         <button class="primary">Add</button>
       </form>
-      ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b> · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
+      ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b>${carryDropped() > 0 ? ` <span class="muted">(${fmt(carryDropped())} shortfall not carried)</span>` : ""} · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
       <p class="muted">${all.length} entries · Income <b class="good">${fmt(li)}</b> · Expenses <b class="bad">${fmt(le)}</b> · Net <b>${fmt(li - le)}</b> · Transfers ⇄ <b>${fmt(sum(all.filter((t) => t.type === "transfer"), (t) => t.amount))}</b>${all.length > rows.length ? ` · showing latest ${rows.length}` : ""}</p>
       <div class="scroll"><table class="txtable"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}${t.raw ? `<details class="rawsms"><summary>Original SMS</summary><div>${esc(t.raw)}</div></details>` : ""}</td>
