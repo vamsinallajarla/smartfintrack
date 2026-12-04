@@ -129,7 +129,7 @@ window.smsCard = function () {
   if (!(data.inbox || []).length) return "";
   const { parsed, bad } = smsPending();
   const cats = (ty) => (ty === "income" ? INCOME_CATS : ty === "transfer" ? XFER_CATS : EXPENSE_CATS);
-  return `<div class="card smsbox" id="smsBox"><h2 class="h2row">Pending from SMS (${parsed.length + bad.length}) <span><button type="button" class="ghost sm" id="smsPopT" title="Pop up when a new bank SMS transaction arrives"></button> <button type="button" class="ghost sm" id="smsAll">Accept all</button> <button type="button" class="ghost sm" id="smsIgnoreAll">Ignore all</button></span></h2>
+  return `<div class="card smsbox" id="smsBox"><h2 class="h2row">Pending from SMS (${parsed.length + bad.length}) <span><button type="button" class="ghost sm" id="smsAutoT" title="Add every new bank SMS straight to the ledger (unknown payees as Other); possible duplicates still wait here"></button> <button type="button" class="ghost sm" id="smsPopT" title="Pop up when a new bank SMS transaction arrives"></button> <button type="button" class="ghost sm" id="smsAll">Accept all</button> <button type="button" class="ghost sm" id="smsIgnoreAll">Ignore all</button></span></h2>
     <p class="muted sm">Read from your bank SMS. Own-account, phone-number, salary and refund rules are applied. Check, then accept.</p>
     <div class="scroll"><table><thead><tr><th></th><th>Date</th><th>Account</th><th>Details</th><th>Type</th><th>Category</th><th class="num">Amount</th><th></th></tr></thead><tbody>
     ${parsed.map((r) => `<tr data-sid="${esc(r.id)}"><td><input type="checkbox" data-sc${r.dup || r.dup2 ? "" : " checked"}></td><td>${esc(r.date)}</td><td>${esc(r.account)}</td><td class="impdesc" title="${esc(r.raw)}"><input data-sn class="snote" value="${esc(r.note)}" maxlength="120" placeholder="Note">${r.learned && !r.dup ? ' <span class="pill" title="Category taken from your earlier entries for this payee">learned</span>' : ""}${r.dup ? ' <span class="pill">already in ledger</span>' : r.dup2 ? ' <span class="pill" title="Same amount and account already in your ledger around this date (typed in, imported, or just added)">possible duplicate</span>' : ""}</td>
@@ -157,6 +157,8 @@ window.smsBind = function (root) {
       await remove("inbox", r.id);
     }
   };
+  const autoT = box.querySelector("#smsAutoT"), autoLbl = () => { autoT.textContent = smsAutoAll() ? "⚡ Auto-add on" : "⚡ Auto-add off"; };
+  autoLbl(); autoT.onclick = () => { try { localStorage.setItem("sft_smsauto", smsAutoAll() ? "off" : "on"); } catch {} autoLbl(); if (smsAutoAll()) smsAutoRun(); };
   const popT = box.querySelector("#smsPopT"), popOn = () => { try { return localStorage.getItem("sft_smspop") !== "off"; } catch { return true; } };
   popT.textContent = popOn() ? "🔔 Popup on" : "🔕 Popup off";
   popT.onclick = () => { try { localStorage.setItem("sft_smspop", popOn() ? "off" : "on"); } catch {} popT.textContent = popOn() ? "🔔 Popup on" : "🔕 Popup off"; if (popOn()) { smsSeen.clear(); window.smsPopupCheck(); } };
@@ -169,9 +171,10 @@ const smsSeen = new Set();
 let smsPopTimer = null;
 // SMS whose category was already chosen in the iPhone Shortcut go straight into the ledger (no second approval)
 const smsAutoBusy = new Set();
+const smsAutoAll = () => { try { return localStorage.getItem("sft_smsauto") !== "off"; } catch { return true; } }; // default: every readable SMS goes straight in
 async function smsAutoRun() {
   const { parsed } = smsPending();
-  for (const r of parsed.filter((x) => x.auto && !x.dup2 && !smsAutoBusy.has(x.id))) {
+  for (const r of parsed.filter((x) => (x.auto || smsAutoAll()) && !x.dup2 && !smsAutoBusy.has(x.id))) {
     smsAutoBusy.add(r.id);
     try {
       if (!r.dup) await add("transactions", { date: r.date, type: r.type, dir: r.dir, amount: r.amount, note: String(r.note || "").trim().slice(0, 120), category: r.category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) }, "sms_" + r.id);
@@ -186,7 +189,7 @@ window.smsPopupCheck = function () {
     try { if (localStorage.getItem("sft_smspop") === "off") return; } catch {}
     if (document.getElementById("smsPop") || document.getElementById("editModal")) return;
     const { parsed } = smsPending();
-    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup && !r.dup2 && !r.auto);
+    const todo = parsed.filter((r) => !smsSeen.has(r.id) && !r.dup && !r.dup2 && !r.auto && !smsAutoAll());
     if (todo.length) smsPopupOpen(todo[0], todo.length);
   }, 900);
 };
