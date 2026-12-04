@@ -92,6 +92,8 @@ function impDetect(head) {
 
 function impGuess(desc, type) {
   if (type === "expense") { const ck = (window.customKw ? window.customKw() : []).find((k) => EXPENSE_CATS.includes(k.cls) && k.words.some((w) => String(desc).toLowerCase().includes(w))); if (ck) return ck.cls; }
+  const lc = window.learnedCategory ? window.learnedCategory(desc, type) : ""; // same payee as earlier entries -> same category
+  if (lc) return lc;
   const sub = data.subs.find((s) => String(desc).toLowerCase().includes(String(s.name).toLowerCase()));
   if (type === "expense" && sub) return "Subscriptions";
   const rules = type === "income" ? IMP_INCOME_RULES : IMP_RULES;
@@ -141,8 +143,10 @@ function impOwn() {
   const out = [];
   (data.accounts || []).forEach((a) => String(a.match || "").split(/[,;\n]/).map((x) => x.trim().toLowerCase()).filter((x) => x.length >= 3)
     .forEach((id) => out.push({ id, name: String(a.name || ""), loan: a.role === "Loan" || a.kind === "liability" })));
-  (data.accounts || []).forEach((a) => String(a.phone || "").split(/[,;\n]/).map((x) => x.replace(/\D/g, "").slice(-10)).filter((x) => x.length === 10)
-    .forEach((id) => out.push({ id, name: String(a.name || ""), phone: true, loan: false })));
+  (data.accounts || []).forEach((a) => String(a.phone || "").split(/[,;\n]/).map((x) => x.trim()).filter(Boolean).forEach((x) => {
+    if (/[a-z@]/i.test(x)) { if (x.length >= 3) out.push({ id: x.toLowerCase(), name: String(a.name || ""), loan: false }); return; } // UPI id typed in the phone box
+    const id = x.replace(/\D/g, "").slice(-10); if (id.length === 10) out.push({ id, name: String(a.name || ""), phone: true, loan: false });
+  }));
   (data.cards || []).forEach((c) => { if (c.last4) out.push({ id: String(c.last4), name: c.name || "", card: true }); });
   return out;
 }
@@ -160,7 +164,11 @@ function impMarkTransfers(all) {
     const n = String(t.note || "").toLowerCase(), acc = String(t.account || "").toLowerCase();
     const hit = own.find((o) => o.phone ? new RegExp("(?<!\\d)(?:\\+?91[\\s-]?)?" + o.id + "(?!\\d)").test(t.note || "") : n.includes(o.id) && (o.name.toLowerCase() !== acc || !/\d/.test(o.id)) && (!o.card || /card|cc|bill|payment/.test(n)));
     const mm = hit ? null : String(t.note || "").match(/(?<!\d)(\d)[Xx*]{5,7}(\d{3})(?!\d)/); // masked own number, e.g. 9XXXXXX951
-    const maskHit = mm && own.some((o) => o.phone && o.id[0] === mm[1] && o.id.slice(-3) === mm[2]);
+    let maskHit = mm && own.some((o) => o.phone && o.id[0] === mm[1] && o.id.slice(-3) === mm[2]);
+    if (!hit && !maskHit) { // masked account / card number (XXXXXXXX8050): the visible last 4+ digits match the end of one of my account numbers
+      const tails = [...String(t.note || "").matchAll(/[Xx*•]{3,}[\s-]?(\d{4,6})(?!\d)/g)].map((x) => x[1]);
+      maskHit = tails.some((d) => own.some((o) => !o.card && o.name.toLowerCase() !== acc && String(o.id).replace(/\D/g, "").length > d.length && String(o.id).replace(/\D/g, "").endsWith(d)));
+    }
     if ((window.customKw ? window.customKw() : []).some((k) => k.cls === "Expense (not a transfer)" && k.words.some((w) => n.includes(w)))) { t.noxf = true; return; } // user says: always a normal expense
     const ck = (window.customKw ? window.customKw() : []).find((k) => window.KW_XFER.includes(k.cls) && k.words.some((w) => n.includes(w)));
     if (ck) { t.xfer = "own"; t.xcat = ck.cls; }

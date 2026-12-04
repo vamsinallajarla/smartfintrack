@@ -58,9 +58,9 @@ function smsClassify(rows) {
 }
 // learn from the ledger: same payee + direction as before -> same type/category
 const payeeKey = (n) => {
-  let s = String(n || "").replace(/\s*·\s*ref.*$/i, "").replace(/^(UPI|IMPS|NEFT|RTGS|ATM|Card|Bank)\s+(to|from)\s+/i, "").replace(/^Standing instruction\s*·?\s*/i, "");
+  let s = String(n || "").replace(/\s*·\s*ref.*$/i, "").replace(/^(UPI|IMPS|NEFT|RTGS|ATM|Card|Bank)\s+(to|from)\s+/i, "").replace(/^(Paid|Pay|Payment|Sent|Send|Received|Transfer|Transferred|Money)\s+(to|from)\s+/i, "").replace(/^Standing instruction\s*·?\s*/i, "");
   s = s.toUpperCase().replace(/[^A-Z ]/g, " ").replace(/\s+/g, " ").trim();
-  return !s || s === "UNKNOWN" ? "" : s.split(" ").slice(0, 3).join(" ");
+  return !s || s === "UNKNOWN" || /^X+$/.test(s.replace(/ /g, "")) ? "" : s.split(" ").slice(0, 3).join(" ");
 };
 function smsLearned() {
   const m = new Map();
@@ -72,6 +72,16 @@ function smsLearned() {
   });
   return m;
 }
+let _learnC = { at: 0, m: null };
+// category this payee had before (statement import / re-categorise): needs a clear majority of past entries of the same type
+function learnedCategory(note, type) {
+  if (typeof payeeKey !== "function") return "";
+  const k = payeeKey(note); if (!k) return "";
+  if (!_learnC.m || Date.now() - _learnC.at > 2000) _learnC = { at: Date.now(), m: smsLearned() };
+  const e = _learnC.m.get(k + "|" + (type === "income" ? "in" : "out")); if (!e) return "";
+  const [top, n] = Object.entries(e.c).sort((a, b) => b[1] - a[1])[0], [ty, cat] = smsSplit(top);
+  return ty === type && n / e.n >= 0.75 ? cat : "";
+}
 function smsApplyLearned(parsed) {
   const L = smsLearned();
   parsed.forEach((r) => {
@@ -80,7 +90,7 @@ function smsApplyLearned(parsed) {
     const [top, n] = Object.entries(e.c).sort((a, b) => b[1] - a[1])[0], share = n / e.n;
     const [ty, cat] = smsSplit(top);
     if (e.n >= 2 && share >= 0.75) { r.type = ty; r.category = cat; r.learned = true; r.auto = true; } // confident: no manual step
-    else if (r.category === "Other") { r.type = ty; r.category = cat; r.learned = true; }                // one example: pre-fill only
+    else if (r.category === "Other" || (r.type === ty && r.category === cat)) { r.type = ty; r.category = cat; r.learned = true; }                // one example: pre-fill only
   });
 }
 function smsPending() {
