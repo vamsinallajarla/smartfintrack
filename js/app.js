@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 99;
+const APP_BUILD = 100;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -1556,5 +1556,14 @@ themeBtn.onclick = () => {
   syncThemeBtn(); applyWall(); if (!wallPop.hidden) renderWallPop(); render();
 };
 syncThemeBtn();
+
+// Ctrl+S / Cmd+S would make the browser download this page as an .html file. Everything here saves itself, so block it:
+// inside a form it submits that form (Add / Save), anywhere else it just says nothing needs saving.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || String(e.key).toLowerCase() !== "s") return;
+  e.preventDefault();
+  const f = (document.activeElement && document.activeElement.closest && document.activeElement.closest("form")) || document.querySelector(".modal form");
+  if (f && typeof f.requestSubmit === "function") f.requestSubmit(); else authToast("Nothing to save: changes are saved automatically");
+});
 
 init().then(render).catch((err) => { $app.innerHTML = `<div class="card bad">Failed to start: ${esc(err.message)}</div>`; });
