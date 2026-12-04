@@ -20,30 +20,37 @@ function smsParse(text, at) {
   const am = t.match(/(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d{1,2})?)/i) || t.match(/\b(?:debit|credit)(?:ed)?\s+(?:by|with|for)\s*([\d,]+(?:\.\d{1,2})?)/i);
   if (!am) return null;
   const amount = Number(am[1].replace(/,/g, ""));
+  const core = t.replace(/\s*(?:To dispute|Not you\?|If not you|SMS BLOCK|Call \d).*$/i, ""), isCC = /(?:credit\s*)?card\s+(?:no\.?\s*)?(?:[Xx*]+|ending(?:\s+(?:with|in))?\s*)\d{3,4}/i.test(t) && !/\b(?:debited|credited)\s+from\s+\S+\s+bank\s+a\/?c/i.test(t); // drop the dispute / helpline tail (its phone numbers are not references)
   const si = /standing instruction/i.test(t) && /executed|successful|processed/i.test(t) && !/fail|unsuccess|not (?:been )?(?:executed|processed)|insufficient|reject|declin/i.test(t);
   const inIdx = t.search(/\b(credited|credit(?!\s*card)|received|deposited|refund(?:ed)?)\b/i), outIdx = t.search(/\b(debited|debit|sent|spent|withdrawn|paid|purchase|transferred)\b/i);
   if (!(amount > 0) || (inIdx < 0 && outIdx < 0 && !si)) return null;
   const dir = si ? "out" : inIdx >= 0 && (outIdx < 0 || inIdx < outIdx) ? "in" : "out";
-  const bank = /kotak/i.test(t) ? "Kotak" : /axis/i.test(t) ? "Axis" : /\bsbi\b/i.test(t) ? "SBI" : /icici/i.test(t) ? "ICICI" : /hdfc/i.test(t) ? "HDFC" : /\bidfc/i.test(t) ? "IDFC" : "Bank";
-  const am2 = t.match(/(?:[Xx*]{1,}|\bXX)(\d{3,4})\b/) || t.match(/\b(?:a\/?c|acct|account)\s*(?:no\.?)?\s*(\d{3,4})\b/i);
+  const bank = /kotak/i.test(t) ? "Kotak" : /axis/i.test(t) ? "Axis" : /\bsbi\b/i.test(t) ? "SBI" : /icici/i.test(t) ? "ICICI" : /hdfc/i.test(t) ? "HDFC" : /\bidfc/i.test(t) ? "IDFC" : /\byes bank/i.test(t) ? "Yes Bank" : /\bindusind/i.test(t) ? "IndusInd" : /\brbl\b/i.test(t) ? "RBL" : /\bfederal/i.test(t) ? "Federal" : /\bamex|american express/i.test(t) ? "Amex" : /standard chartered/i.test(t) ? "SC" : /\bhsbc/i.test(t) ? "HSBC" : /\bciti/i.test(t) ? "Citi" : /\bau (?:small finance|bank)/i.test(t) ? "AU" : /\bcanara/i.test(t) ? "Canara" : /\bpnb\b|punjab national/i.test(t) ? "PNB" : /bank of baroda|\bbob\b/i.test(t) ? "BOB" : /\bunion bank/i.test(t) ? "Union" : "Bank";
+  const am2 = t.match(/(?:[Xx*]{1,}|\bXX)(\d{3,4})\b/) || t.match(/\b(?:a\/?c|acct|account)\s*(?:no\.?)?\s*(\d{3,4})\b/i) || t.match(/\bcard\s*(?:no\.?\s*)?(?:ending(?:\s+(?:with|in))?\s*)?(\d{4})\b/i);
   const digits = am2 ? am2[1] : "";
-  const own = digits ? (data.accounts || []).find((a) => String(a.match || "").split(/[,;\n]/).some((x) => x.trim().length >= 3 && x.trim().endsWith(digits.slice(-3)))) : null;
-  const account = own ? own.name : digits ? `${bank} ••${digits}` : bank;
-  const ref = (t.match(/(?:ref(?:erence)?\s*(?:no\.?|#)?\s*:?|UPI:|IMPS Ref#)\s*([A-Za-z0-9\/]*?\d{9,}[A-Za-z0-9\/]*)/i) || [])[1] || (t.match(/\b(\d{10,12})\b/) || [])[1] || "";
+  const own = digits && !isCC ? (data.accounts || []).find((a) => String(a.match || "").split(/[,;\n]/).some((x) => x.trim().length >= 3 && x.trim().endsWith(digits.slice(-3)))) : null;
+  const cands = isCC && digits ? (data.cards || []).filter((c) => String(c.last4) === digits.slice(-4)) : [], card = cands.find((c) => String(c.name || "").toLowerCase().includes(bank.toLowerCase())) || cands[0] || null;
+  const account = card ? card.name : own ? own.name : isCC ? `${bank} card${digits ? " ••" + digits : ""}` : digits ? `${bank} ••${digits}` : bank;
+  const ref = (core.match(/(?:ref(?:erence)?\s*(?:no\.?|#)?\s*:?|UPI:|IMPS Ref#)\s*([A-Za-z0-9\/]*?\d{9,}[A-Za-z0-9\/]*)/i) || [])[1] || (core.match(/\b(\d{10,12})\b/) || [])[1] || "";
   const refNum = (ref.match(/\d{9,}/) || [""])[0];
   const mode = /\bUPI\b/i.test(t) ? "UPI" : /\bIMPS\b/i.test(t) ? "IMPS" : /\bNEFT\b/i.test(t) ? "NEFT" : /\bRTGS\b/i.test(t) ? "RTGS" : /\bATM\b/i.test(t) ? "ATM" : /\bcard\b/i.test(t) ? "Card" : "Bank";
   let cp = "", m;
-  if (si && (m = t.match(/\b(?:to|towards|in favou?r of|beneficiary)\s+(.+?)(?:\s+(?:on|dated|ref|from|has|a\/c|ac)\b|[.;,]|$)/i))) cp = m[1];
+  if (!si && (m = core.match(/\b\d{1,2}[-\/](?:[A-Za-z]{3}|\d{1,2})[-\/]\d{2,4}(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?\s+(?:at|for|towards)\s+(?:UPI[-\/]\d+[-\/])?(.+?)(?:\.\s|\.$|$)/i))) cp = m[1]; // card alerts: "... on 03-Dec-26 for UPI-123-NAME." / "at SHOP."
+  else if (si && (m = t.match(/\b(?:to|towards|in favou?r of|beneficiary)\s+(.+?)(?:\s+(?:on|dated|ref|from|has|a\/c|ac|executed|successfully|is|was)\b|[.;,]|$)/i))) cp = m[1];
   else if ((m = t.match(/\btrf to\s+(.+?)\s+ref/i))) cp = m[1];
   else if (dir === "out" && (m = t.match(/\bto\s+(.+?)\s+on\s+\d/i))) cp = m[1];
-  else if (dir === "in" && (m = t.match(/\bfrom\s+(.+?)\s+(?:in your|on\s+\d)/i))) cp = m[1];
+  else if (dir === "in" && (m = core.match(/\bfrom\s+(\S.*?)(?=\.\s|\.$|\s+(?:in your|on\s+\d|ref\b|upi\b)|$)/i))) cp = m[1];
   else if ((m = t.match(/;\s*(.+?)\s+(?:credited|debited)\b/i))) cp = m[1];
   else if ((m = t.match(/linked to mobile\s+(\S+?)-([A-Za-z ]+?)\s*\(/i))) cp = `mobile ${m[1]} ${m[2]}`;
   else if ((m = t.match(/(?:IMPS|NEFT|UPI)\/[A-Za-z0-9]+\/\d+\/(\S+)/i))) cp = m[1];
   else if ((m = t.match(/\bat\s+([A-Za-z0-9 .&'-]{3,30}?)\s+(?:on|using|via)\b/i))) cp = m[1];
+  else if (dir === "out" && (m = core.match(/\bto\s+(\S.*?)(?=\.\s|\.$|\s+(?:ref\b|upi\b|on\s+\d|from\b)|$)/i))) cp = m[1];
+  else if ((m = core.match(/\b(?:NEFT|RTGS|IMPS)[-\s]([A-Za-z0-9][A-Za-z0-9 .&'-]*?)(?=\.\s|\.$|\s+ref\b|$)/i))) cp = m[1];
+  else if (dir === "in" && /\bint\.?\s?pd\b|interest (?:paid|credit)/i.test(core)) cp = "Int.Pd (interest credit)";
   cp = cp.replace(/\s+/g, " ").trim();
   const rev = /reversal|refund/i.test(t);
-  const note = si ? `Standing instruction${cp ? " · " + cp : ""}${refNum ? " · ref " + refNum : ""}` : rev ? `${mode} reversal of txn${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
+  if (rev) cp = cp.replace(/^(?:a\s+)?(?:refund|reversal)\s*(?:of\s+\S+\s*)?(?:from\s+)?/i, "").trim();
+  const note = si ? `Standing instruction${cp ? " · " + cp : ""}${refNum ? " · ref " + refNum : ""}` : rev ? `${mode} refund${cp ? " from " + cp : " (reversal of txn)"}${refNum ? " · ref " + refNum : ""}` : mode === "ATM" && dir === "out" ? `ATM withdrawal${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
   return { date: smsDate(t, at), type: si ? "expense" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
 }
 // classify like a statement import: own accounts / phone numbers / salary vs other credits
