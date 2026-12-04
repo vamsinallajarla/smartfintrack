@@ -140,7 +140,7 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 98;
+const APP_BUILD = 99;
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -474,7 +474,9 @@ function overview() {
   // reserves, debt, commitments, cover
   const exp3 = sExp.slice(-3).filter(Boolean), avgExp = exp3.length ? sum(exp3, (x) => x) / exp3.length : exp;
   const liquid = sum(data.accounts.filter((a) => a.kind === "bank account"), (a) => acctBal(a).cur);
-  const reserveM = avgExp > 0 ? liquid / avgExp : 0;
+  // emergency reserve = bank balances + anything you named "Emergency ..." (an RD / FD under Investments, or an asset account under Net worth)
+  const emerRe = /emergency/i, emerHeld = sum(data.investments.filter((i) => emerRe.test(i.name || "")), (i) => Number(i.current) || 0) + sum(data.accounts.filter((a) => a.kind !== "bank account" && a.kind !== "liability" && emerRe.test(a.name || "")), (a) => acctBal(a).cur);
+  const reserveM = avgExp > 0 ? (liquid + emerHeld) / avgExp : 0;
   const cmAct = data.commitments.filter((c) => commitActive(c, thisM));
   const emiTotal = sum(cmAct.filter((c) => c.type === "EMI"), (c) => c.amount), cmTotal = sum(cmAct, (c) => c.amount);
   const inc3 = sInc.slice(-3).filter(Boolean);
@@ -557,7 +559,7 @@ function overview() {
       ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period${carryDropped() > 0 ? ` · ${fmt(carryDropped())} earlier shortfall not carried` : ""}`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
-      ${kpi("Emergency fund", reserveM.toFixed(1), "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
+      ${kpi("Emergency fund", reserveM.toFixed(1), emerHeld > 0 ? `months of spending, goal 6 · ${fmt(emerHeld)} in your "Emergency" holdings + bank` : "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
       ${kpi("Fixed commitments", fmt(cmTotal), `${cmPct.toFixed(0)}% of income · EMIs ${fmt(emiTotal)}`, `<div class="d-track thin"><div class="d-fill ${cmPct > 50 ? "over" : ""}" style="width:${Math.min(100, cmPct)}%"></div></div>`)}
     </div>
     <div class="card subsdash"><div class="card-title"><h3>My subscriptions</h3><button class="link" data-go="subs">Manage</button></div>
