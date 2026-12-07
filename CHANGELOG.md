@@ -3,6 +3,24 @@
 Every change gets a new version number. The version shows in the app footer (hover it to see what that version changed).
 To release: change `APP_VERSION` and `APP_NOTE` in `js/app.js`, raise `APP_BUILD`, change the `?v=` number in `index.html`, and add a line here.
 
+## 1.9 - 7 Dec 2026
+- The Dashboard's **Balance available** now shows your **bank cash** (it equals your bank balances) when you have card spends not yet paid. Underneath: "₹265 on cards, not yet paid · −₹247 left after paying it". With no unpaid card spends, or in other months and ranges, it works as before.
+
+## 1.8 - 7 Dec 2026
+- The Dashboard's **Balance available** card now says how it relates to your bank balance when card spends are involved, e.g. "= bank ₹18 − ₹265 card spends not yet paid". Card spends already count as spent (the bill is still to pay), which is why it can sit below the bank balance.
+
+## 1.7 - 7 Dec 2026
+- **Fixed: card spends not reaching the card's outstanding.** A card saved before spend tracking existed had no start date, and the one-time catch-up could run before your cards had loaded from the cloud, so it never ran and the ledger was ignored for that card. The catch-up now runs whenever a card has no start date and counts from the start of today, so today's card spends (like the Blinkit SMS for card ending 3009) are included. Older spends stay out; re-type the Outstanding if the figure is off.
+- Editing a card's other details (name, limit, due day) no longer re-sets its start time, which could push earlier entries out of the count. Only typing a different Outstanding does.
+
+## 1.6 - 7 Dec 2026
+- A purchase on a **credit card** no longer shows as a Balance available vs bank difference. The card spend is an expense in the ledger but has not left the bank yet, so the Dashboard now adds "on cards, not yet paid" to the comparison (paying the card bill from the bank balances it out). "Mark as adjustment" uses the same figure.
+- A card spend whose SMS label has no matching last 4 digits (for example "HDFC card ••1234") is now matched to your only card from that bank, so it adds to that card's outstanding. If you have several cards from one bank, set the entry's Account to the card name (edit ✎).
+
+## 1.5 - 7 Dec 2026
+- Transactions now carry a **time of day**. Manual entries default to the current time (editable). Bank SMS use the time printed in the SMS, otherwise the moment the SMS reached the app. Statement imports keep the time when the file's date column has one (many bank files do not; those rows show only the date). Edit any entry to set or change its time.
+- The Ledger shows the time next to the date and lists same-day entries newest-first by time. Entries made earlier simply have no time.
+
 ## 1.4 - 7 Dec 2026
 - Budgets: every fixed monthly commitment has a **Mark paid** button for payments made from another account (e.g. family) that never reach your ledger. The status turns to "Paid · marked", it counts in "paid / to go", and the Dashboard stops flagging it as missing. **Undo** removes the mark. It applies to the month you are viewing; a ledger match still marks it paid automatically.
 

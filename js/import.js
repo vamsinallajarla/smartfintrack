@@ -38,6 +38,12 @@ function impParseCSV(text) {
   return rows.map((r) => r.map((x) => x.trim()));
 }
 
+function impParseTime(v) { // "05/12/2026 14:32", "2026-12-05T14:32:10", "05-Dec-2026 2:32 PM" -> "14:32" (only when the date cell carries a time)
+  const m = String(v == null ? "" : v).match(/[T\s](\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?/);
+  if (!m) return "";
+  let h = +m[1]; const ap = (m[3] || "").toLowerCase(); if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0;
+  return h < 24 && +m[2] < 60 ? `${String(h).padStart(2, "0")}:${m[2]}` : "";
+}
 function impParseDate(v) {
   if (v == null || v === "") return null;
   if (v instanceof Date && !isNaN(v)) return isoDate(v);
@@ -129,7 +135,7 @@ function impBuildFile(f) {
     }
     if (!type || !(amt > 0)) continue;
     const note = String(g("desc") || "").replace(/\s+/g, " ").trim().slice(0, 120);
-    out.push({ date, type, dir: type === "income" ? "in" : "out", amount: Math.round(amt * 100) / 100, note, category: impGuess(note, type), account: f.label, file: f });
+    out.push({ date, time: impParseTime(g("date")), type, dir: type === "income" ? "in" : "out", amount: Math.round(amt * 100) / 100, note, category: impGuess(note, type), account: f.label, file: f });
   }
   f.items = out;
 }
@@ -478,7 +484,7 @@ function impStep2() {
 }
 
 async function impCommit() {
-  const rows = imp.items.filter((t) => t.on).map(({ date, type, amount, note, category, account, dir }) => ({ date, type, dir, amount, note, category, ...(account ? { account } : {}) }));
+  const rows = imp.items.filter((t) => t.on).map(({ date, time, type, amount, note, category, account, dir }) => ({ date, type, dir, amount, note, category, ...(time ? { time } : {}), ...(account ? { account } : {}) }));
   if (!rows.length) return;
   const btn = document.getElementById("impGo"); btn.disabled = true; btn.textContent = "Importing…";
   try {

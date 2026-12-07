@@ -10,6 +10,13 @@ function smsDate(t, at) {
   const d = at ? new Date(at) : new Date();
   return isNaN(d) ? new Date().toISOString().slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+// time of the payment: from the SMS text if it has one (14:35, 2:35 PM), else when the SMS reached the app
+function smsTime(t, at) {
+  const m = String(t).match(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*([AaPp][Mm])?(?!\d)/);
+  if (m) { let h = +m[1]; const mi = +m[2], ap = (m[3] || "").toLowerCase(); if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0; if (h < 24 && mi < 60) return `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`; }
+  const d = at ? new Date(at) : new Date(); const x = isNaN(d) ? new Date() : d;
+  return `${String(x.getHours()).padStart(2, "0")}:${String(x.getMinutes()).padStart(2, "0")}`;
+}
 // every category, grouped; the value carries its type ("transfer:Investment") so picking a category also sets the type
 const smsAllCats = (sel) => [["Expense", EXPENSE_CATS, "expense"], ["Income", INCOME_CATS, "income"], ["Transfer / investment", XFER_CATS, "transfer"]]
   .map(([l, list, ty]) => `<optgroup label="${l}">${list.map((c) => `<option value="${ty}:${esc(c)}"${sel === ty + ":" + c ? " selected" : ""}>${esc(c)}</option>`).join("")}</optgroup>`).join("");
@@ -51,7 +58,7 @@ function smsParse(text, at) {
   const rev = /reversal|refund/i.test(t);
   if (rev) cp = cp.replace(/^(?:a\s+)?(?:refund|reversal)\s*(?:of\s+\S+\s*)?(?:from\s+)?/i, "").trim();
   const note = si ? `Standing instruction${cp ? " · " + cp : ""}${refNum ? " · ref " + refNum : ""}` : rev ? `${mode} refund${cp ? " from " + cp : " (reversal of txn)"}${refNum ? " · ref " + refNum : ""}` : mode === "ATM" && dir === "out" ? `ATM withdrawal${refNum ? " · ref " + refNum : ""}` : `${mode} ${dir === "in" ? "from" : "to"} ${cp || "unknown"}${refNum ? " · ref " + refNum : ""}`;
-  return { date: smsDate(t, at), type: si ? "expense" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
+  return { date: smsDate(t, at), time: smsTime(t, at), type: si ? "expense" : dir === "in" ? "income" : "expense", dir, amount, note, account, file: account, category: si ? "Investment" : "Other", ref: refNum, raw: t, ...(si ? { si: true, noxf: true } : {}) };
 }
 // classify like a statement import: own accounts / phone numbers / salary vs other credits
 function smsClassify(rows) {
@@ -153,7 +160,7 @@ window.smsBind = function (root) {
     for (const tr of rows) {
       const r = byId[tr.dataset.sid]; if (!r) continue;
       const [type, category] = smsSplit(tr.querySelector("[data-sk]").value);
-      await add("transactions", { date: r.date, type, dir: r.dir, amount: r.amount, note: (tr.querySelector("[data-sn]")?.value || r.note).trim().slice(0, 120), category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) });
+      await add("transactions", { date: r.date, type, dir: r.dir, amount: r.amount, note: (tr.querySelector("[data-sn]")?.value || r.note).trim().slice(0, 120), category, account: r.account, time: r.time, src: "sms", raw: String(r.raw || "").slice(0, 300) });
       await remove("inbox", r.id);
     }
   };
@@ -177,7 +184,7 @@ async function smsAutoRun() {
   for (const r of parsed.filter((x) => (x.auto || smsAutoAll()) && !x.dup2 && !smsAutoBusy.has(x.id))) {
     smsAutoBusy.add(r.id);
     try {
-      if (!r.dup) await add("transactions", { date: r.date, type: r.type, dir: r.dir, amount: r.amount, note: String(r.note || "").trim().slice(0, 120), category: r.category, account: r.account, src: "sms", raw: String(r.raw || "").slice(0, 300) }, "sms_" + r.id);
+      if (!r.dup) await add("transactions", { date: r.date, type: r.type, dir: r.dir, amount: r.amount, note: String(r.note || "").trim().slice(0, 120), category: r.category, account: r.account, time: r.time, src: "sms", raw: String(r.raw || "").slice(0, 300) }, "sms_" + r.id);
       await remove("inbox", r.id);
     } catch (e) { console.error("auto-add failed", e); smsAutoBusy.delete(r.id); }
   }
@@ -203,6 +210,7 @@ function smsPopupOpen(r, left) {
       <label style="grid-column:1/-1">Category (sets the type: expense, income or transfer)<select name="cat">${smsAllCats(r.type + ":" + r.category)}</select></label>
       <label>Amount (₹)<input name="amount" type="number" step="0.01" min="0.01" value="${esc(r.amount)}" required></label>
       <label>Date<input name="date" type="date" value="${esc(r.date)}" required></label>
+      <label>Time<input name="time" type="time" value="${esc(r.time || "")}"></label>
       <label style="grid-column:1/-1">Note<input name="note" maxlength="120" value="${esc(r.note)}" placeholder="What was this for?"></label>
       <label style="grid-column:1/-1">Account<select name="account">${opts(accs, r.account)}</select></label>
     </div>
@@ -217,7 +225,7 @@ function smsPopupOpen(r, left) {
     const [ty, cat] = smsSplit(f.cat.value), amt = Number(f.amount.value);
     if (!(amt > 0)) return;
     smsSeen.add(r.id);
-    await add("transactions", { date: f.date.value || r.date, type: ty, dir: ty === "income" ? "in" : ty === "expense" ? "out" : r.dir, amount: amt, note: f.note.value.trim().slice(0, 120), category: cat, account: f.account.value, src: "sms", raw: String(r.raw || "").slice(0, 300) });
+    await add("transactions", { date: f.date.value || r.date, type: ty, dir: ty === "income" ? "in" : ty === "expense" ? "out" : r.dir, amount: amt, note: f.note.value.trim().slice(0, 120), category: cat, account: f.account.value, time: f.time.value || r.time || "", src: "sms", raw: String(r.raw || "").slice(0, 300) });
     await remove("inbox", r.id);
     done();
   };

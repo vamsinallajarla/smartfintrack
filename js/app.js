@@ -140,9 +140,9 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_VERSION = "1.4"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
-const APP_NOTE = "Budgets: Mark paid button for fixed commitments"; // what this version changed (hover the footer version)
-const APP_BUILD = 105;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
+const APP_VERSION = "1.9"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
+const APP_NOTE = "Balance available shows bank cash; card spends are shown beside it"; // what this version changed (hover the footer version)
+const APP_BUILD = 110;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -173,7 +173,11 @@ async function update(col, id, patch) {
     const cur = data.accounts.find((r) => r.id === id) || {}, as = "asof" in patch ? patch.asof : cur.asof;
     patch = { ...patch, asofAt: as && as === todayStr() ? new Date().toISOString() : null };
   }
-  if (col === "cards" && "outstanding" in patch) patch = { ...patch, asof: todayStr(), asofAt: new Date().toISOString() }; // re-based: ledger entries after this moment move it
+  if (col === "cards" && "outstanding" in patch) { // re-based only when the figure really changed: saving other fields (name, limit, due day) must not make earlier ledger entries drop out of the count
+    const cur = data.cards.find((r) => r.id === id);
+    if (cur && cur.asof && Number(patch.outstanding) === cardOut(cur)) { patch = { ...patch }; delete patch.outstanding; }
+    else patch = { ...patch, asof: todayStr(), asofAt: new Date().toISOString() }; // re-based: ledger entries after this moment move it
+  }
   if (mode === "demo") { const x = data[col].find((r) => r.id === id); if (x) Object.assign(x, patch); saveLocal(); emit(); return; }
   await fbWrite("update " + col, () => fb.updateDoc(fb.doc(fb.db, "users", user.uid, col, id), patch));
 }
@@ -210,6 +214,8 @@ const monthKey = (d) => String(d).slice(0, 7);
 const pad2 = (n) => String(n).padStart(2, "0");
 const isoDate = (x) => `${x.getFullYear()}-${pad2(x.getMonth() + 1)}-${pad2(x.getDate())}`;
 const todayStr = () => isoDate(new Date());
+const nowHM = () => { const d = new Date(); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const txWhen = (t) => `${t.date} ${t.time || ""}`; // sort key: date, then time of day
 const thisMonth = () => todayStr().slice(0, 7);
 const sum = (arr, f) => arr.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 
@@ -327,8 +333,11 @@ function cardOfTx(t) { // the card a ledger entry was spent on (by card name, or
   const label = String(t.account || "").trim().toLowerCase(); if (!label) return null;
   const byName = data.cards.find((c) => String(c.name || "").trim().toLowerCase() === label); if (byName) return byName;
   const d = /card/.test(label) ? cardLast4(label) : ""; const m = d ? data.cards.filter((c) => String(c.last4) === d) : [];
-  return m.length === 1 ? m[0] : null;
+  if (m.length === 1) return m[0];
+  if (/card/.test(label)) { const w = label.replace(/\bcard\b|[••·\d\s*xX-]+$/g, "").trim(), b = w.length >= 3 ? data.cards.filter((c) => String(c.name || "").toLowerCase().includes(w)) : []; if (b.length === 1) return b[0]; } // "hdfc card ••1234" with no matching last 4: the only card of that bank
+  return null;
 }
+const cardDelta = () => sum(data.cards, (c) => (c.asof ? cardOut(c) - (Number(c.outstanding) || 0) : 0)); // card spends (less bill payments) booked in the ledger since each card was last set: they are expenses but have not left the bank yet
 function cardOfBill(t) { // a bank entry that pays a card bill: the card whose last 4 digits appear in its text
   if (!(t.type === "transfer" && t.category === "Card bill" && t.dir !== "in")) return null;
   const txt = String(t.note || "") + " " + String(t.raw || ""), m = data.cards.filter((c) => c.last4 && new RegExp("(^|\\D)" + c.last4 + "(\\D|$)").test(txt));
@@ -352,10 +361,11 @@ function cardOut(c) {
   });
   return Math.max(0, Math.round((base + delta) * 100) / 100);
 }
-let _cardMig = false;
-function cardMigrate() { // cards saved before this feature: start tracking from now (their typed Outstanding is the starting point)
-  if (_cardMig || (mode !== "demo" && !user)) return; _cardMig = true;
-  data.cards.filter((c) => !c.asof).forEach((c) => update("cards", c.id, { asof: todayStr(), asofAt: new Date().toISOString() }));
+const _cardMigIds = new Set();
+function cardMigrate() { // cards saved before tracking existed (no start date): start tracking from the beginning of today, so today's card spends count. Runs on every render, because cards can arrive from the cloud after the first render.
+  if (mode !== "demo" && !user) return;
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  data.cards.filter((c) => !c.asof && !_cardMigIds.has(c.id)).forEach((c) => { _cardMigIds.add(c.id); update("cards", c.id, { asof: todayStr(), asofAt: d0.toISOString() }); });
 }
 
 function netWorth() {
@@ -469,14 +479,14 @@ const gaugeSvg = (ratio, good) => {
 };
 
 async function adjustToBank() {
-  const avail = carryForward() + sum(data.transactions.filter((t) => inSel(t) && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt), bank = bankTotal(), diff = Math.round((avail - bank) * 100) / 100;
+  const avail = carryForward() + sum(data.transactions.filter((t) => inSel(t) && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt), bank = bankTotal(), diff = Math.round((avail - bank + cardDelta()) * 100) / 100;
   if (Math.abs(diff) < 1) return;
   const [y, m] = F.month.split("-").map(Number), d = new Date(y, m - 1, 0); // last day of the previous month
   const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   if (!confirm(`Add a ${fmt(Math.abs(diff))} adjustment (${diff > 0 ? "money out" : "money in"}) dated ${date} so Balance available matches your bank balances (${fmt(bank)})?`)) return;
   const adj = { type: "adjust", dir: diff > 0 ? "out" : "in", category: ADJ_CAT, amount: Math.abs(diff), date, note: `Adjustment to match bank balances (${fmt(bank)})` };
   const periodSum = sum(data.transactions.filter((t) => inSel(t) && (t.type === "income" || t.type === "expense" || t.type === "adjust")), flowAmt);
-  if (Math.abs(carryForward(periodStart(), [adj]) + periodSum - bank) >= 1) adj.date = F.month + "-01"; // a shortfall month is not carried, so book it inside the selected month instead
+  if (Math.abs(carryForward(periodStart(), [adj]) + periodSum - bank + cardDelta()) >= 1) adj.date = F.month + "-01"; // a shortfall month is not carried, so book it inside the selected month instead
   await add("transactions", adj);
 }
 function overview() {
@@ -586,18 +596,19 @@ function overview() {
   const legend = (rows) => rows.map(([n, v], k) => `<div class="d-li"><i class="dot" style="background:${colors[k % 6]}"></i><span>${esc(n)}</span><b>${fmt(v)}</b></div>`).join("");
   const kpi = (label, val, sub, extra = "", cls = "") => `<div class="card d-kpi"><div class="eyebrow">${label}</div><div class="d-kv ${cls}">${val}</div><div class="muted sm">${sub}</div>${extra}</div>`;
   const sgn = (n) => (n >= 0 ? "+" : "−") + fmt(Math.abs(n));
+  const cdl = cardDelta(), availV = carry + net + adjP, cash = F.mode === "month" && F.month === thisMonth() && data.accounts.some((a) => a.kind === "bank account") && Math.abs(cdl) >= 1; // cash: show the bank money, with card spends not yet paid beside it
 
   $app.innerHTML = `
   <div class="dash2">
     <div class="card d-head">
       <h2 class="d-title">Personal finance overview</h2>
       <p class="d-take">Net worth is <b>${fmt(nw.total)}</b>, <b class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</b> over the last month${inc > 0 ? `, and <b>${rate.toFixed(0)}%</b> of income is saved in ${esc(periodLabel())}` : ""}.</p>
-      ${(() => { if (F.mode !== "month" || F.month !== thisMonth() || !data.accounts.some((a) => a.kind === "bank account")) return ""; const avail = carry + net + adjP, bank = bankTotal(), diff = avail - bank;
-        return Math.abs(diff) < 1 ? `<p class="d-sync muted sm">✓ Balance available matches your bank balances (${fmt(bank)}).</p>` : `<p class="d-sync sm">Bank balances <b>${fmt(bank)}</b> · Balance available <b>${fmt(avail)}</b> · difference <b class="${diff > 0 ? "bad" : "good"}">${fmt(Math.abs(diff))}</b> <button type="button" class="ghost sm" id="adjBtn" title="Adds an adjustment entry in the previous month so the carried-forward balance equals your bank balances">Mark as adjustment</button></p>`; })()}
+      ${(() => { if (F.mode !== "month" || F.month !== thisMonth() || !data.accounts.some((a) => a.kind === "bank account")) return ""; const avail = carry + net + adjP, bank = bankTotal(), cd = cardDelta(), diff = avail - bank + cd;
+        return Math.abs(diff) < 1 ? `<p class="d-sync muted sm">✓ Balance available matches your bank balances (${fmt(bank)}).</p>` : `<p class="d-sync sm">Bank balances <b>${fmt(bank)}</b> · Balance available <b>${fmt(avail)}</b>${Math.abs(cd) >= 1 ? ` · on cards, not yet paid <b>${fmt(cd)}</b>` : ""} · difference <b class="${diff > 0 ? "bad" : "good"}">${fmt(Math.abs(diff))}</b> <button type="button" class="ghost sm" id="adjBtn" title="Adds an adjustment entry in the previous month so the carried-forward balance equals your bank balances">Mark as adjustment</button></p>`; })()}
     </div>
     <div class="d-kpis">
       ${kpi("Net worth", fmt(nw.total), `<span class="${nwChange >= 0 ? "good" : "bad"}">${sgn(nwChange)}</span> vs last month`, spark(nwHist, "--c1"))}
-      ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period${carryDropped() > 0 ? ` · ${fmt(carryDropped())} earlier shortfall not carried` : ""}`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
+      ${kpi("Balance available", cash ? fmt(bankTotal()) : fmt(availV), cash ? `${fmt(Math.abs(cdl))} on cards, not yet paid · <span class="${availV >= 0 ? "good" : "bad"}">${availV >= 0 ? fmt(availV) : "−" + fmt(Math.abs(availV))}</span> left after paying it` : F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period${carryDropped() > 0 ? ` · ${fmt(carryDropped())} earlier shortfall not carried` : ""}`, spark(sNet, "--c4"), (cash ? bankTotal() : availV) < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
       ${kpi("Emergency fund", reserveM.toFixed(1), emerHeld > 0 ? `months (goal 6) · incl. ${fmt(emerHeld)} Emergency holdings` : "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
@@ -671,7 +682,7 @@ function transactions() {
   const all = data.transactions.filter(inSel)
     .filter((t) => (F.type === "all" || t.type === F.type) && (F.cat === "all" || t.category === F.cat))
     .filter((t) => !F.q || `${t.note || ""} ${t.category}`.toLowerCase().includes(F.q))
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort((a, b) => txWhen(b).localeCompare(txWhen(a)) || String(b.ts || "").localeCompare(String(a.ts || "")));
   const rows = all.slice(0, 300);
   const xf = data.transactions.filter(inSel).filter((t) => t.type === "transfer");
   const xIn = sum(xf.filter((t) => t.dir === "in"), (t) => t.amount), xOut = sum(xf.filter((t) => t.dir !== "in"), (t) => t.amount);
@@ -687,6 +698,7 @@ function transactions() {
         <select name="category" id="catSel">${opts(EXPENSE_CATS)}</select>
         <input name="amount" type="number" min="0" step="0.01" placeholder="Amount (₹)" required>
         <input name="date" type="date" value="${todayStr()}" required>
+        <input name="time" type="time" value="${nowHM()}" title="Time of the transaction (optional)">
         <input name="note" placeholder="Note" maxlength="120">
         ${data.accounts.some((a) => a.kind === "bank account") || data.cards.length ? `<select name="account" title="Which bank account or credit card (updates its balance / outstanding)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}${data.cards.map((c) => `<option>${esc(c.name)}</option>`).join("")}</select>` : ""}
         <button class="primary">Add</button>
@@ -694,7 +706,7 @@ function transactions() {
       ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b>${carryDropped() > 0 ? ` <span class="muted">(${fmt(carryDropped())} shortfall not carried)</span>` : ""} · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
       <p class="muted">${all.length} entries · Income <b class="good">${fmt(li)}</b> · Expenses <b class="bad">${fmt(le)}</b> · Net <b>${fmt(li - le)}</b> · Transfers ⇄ <b>${fmt(sum(all.filter((t) => t.type === "transfer"), (t) => t.amount))}</b>${all.length > rows.length ? ` · showing latest ${rows.length}` : ""}</p>
       <div class="scroll"><table class="txtable"><thead><tr><th>Date</th><th>Type</th><th>Category</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead>
-      <tbody>${rows.map((t) => `<tr><td>${esc(t.date)}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}${t.raw ? `<details class="rawsms"><summary>Original SMS</summary><div>${esc(t.raw)}</div></details>` : ""}</td>
+      <tbody>${rows.map((t) => `<tr><td class="dtcell">${esc(t.date)}${t.time ? ` <span class="txtime">${esc(t.time)}</span>` : ""}</td><td>${esc(t.type)}</td><td>${esc(t.category)}</td><td>${txIcon(t) ? `<span class="notecell">${txIcon(t)}${esc(t.note)}</span>` : esc(t.note)}${t.account ? ` <span class="acctag">${esc(t.account)}</span>` : ""}${t.src === "sms" ? ` <span class="acctag" title="${esc(t.raw || "Added from a bank SMS")}">SMS</span>` : ""}${t.raw ? `<details class="rawsms"><summary>Original SMS</summary><div>${esc(t.raw)}</div></details>` : ""}</td>
         <td class="num ${txCls(t)}">${txAmt(t)}</td>
         <td><button class="del" data-del="${esc(t.id)}" title="Delete">✕</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">No transactions yet.</td></tr>`}</tbody></table></div>
     </div>
@@ -718,7 +730,7 @@ function transactions() {
   document.getElementById("f").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    await add("transactions", { type: f.get("type"), category: f.get("category"), amount: Number(f.get("amount")), date: f.get("date"), note: f.get("note"), ...(f.get("account") ? { account: f.get("account") } : {}) });
+    await add("transactions", { type: f.get("type"), category: f.get("category"), amount: Number(f.get("amount")), date: f.get("date"), ...(f.get("time") ? { time: f.get("time") } : {}), note: f.get("note"), ...(f.get("account") ? { account: f.get("account") } : {}) });
   };
   bindDelete("transactions");
 }
@@ -1310,7 +1322,7 @@ function goalsView() {
 const NETS = ["Visa", "Mastercard", "RuPay", "Coral", "Amex", "Diners", "Other"];
 const ALL_CATS = [...new Set([...INCOME_CATS, ...EXPENSE_CATS, ...XFER_CATS, ADJ_CAT])];
 const EDIT_SCHEMA = {
-  transactions: [["type", "Type", "select", ["expense", "income", "transfer", "adjust"]], ["dir", "Direction (transfers / adjustments)", "select", [["out", "Money out"], ["in", "Money in"]]], ["category", "Category", "select", ALL_CATS], ["amount", "Amount (₹)", "number"], ["date", "Date", "date"], ["note", "Note", "text"], ["account", "Account / statement label", "text"]],
+  transactions: [["type", "Type", "select", ["expense", "income", "transfer", "adjust"]], ["dir", "Direction (transfers / adjustments)", "select", [["out", "Money out"], ["in", "Money in"]]], ["category", "Category", "select", ALL_CATS], ["amount", "Amount (₹)", "number"], ["date", "Date", "date"], ["time", "Time (optional)", "time"], ["note", "Note", "text"], ["account", "Account / statement label", "text"]],
   budgets: [["category", "Category", "select", EXPENSE_CATS], ["limit", "Monthly limit (₹)", "number"]],
   investments: [["name", "Name", "text"], ["type", "Type", "select", INV_TYPES], ["invested", "Invested (₹)", "number"], ["current", "Current value (₹)", "number"]],
   accounts: [["name", "Name", "text"], ["kind", "Type", "select", [["bank account", "Bank account"], ["asset", "Other asset"], ["liability", "Liability"]]], ["role", "Role", "select", ["", ...ACCT_ROLES]], ["rate", "Interest % a year (loans, optional)", "number"], ["value", "Balance / value (₹) on the date below", "number"], ["asof", "Balance as of (bank accounts)", "date"]],

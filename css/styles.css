@@ -1184,3 +1184,7 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
 .rawsms summary{display:inline;white-space:nowrap}
 .rawsms[open]{display:block;margin:4px 0 0}
 .rawsms[open] summary{display:inline-block}
+
+/* v1.5 time of transaction */
+.txtime{margin-left:4px;font-size:11px;color:var(--muted,#9aa4c7);font-variant-numeric:tabular-nums}
+.dtcell{white-space:nowrap}
