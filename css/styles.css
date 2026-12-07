@@ -1188,3 +1188,64 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
 /* v1.5 time of transaction */
 .txtime{margin-left:4px;font-size:11px;color:var(--muted,#9aa4c7);font-variant-numeric:tabular-nums}
 .dtcell{white-space:nowrap}
+
+/* v1.10 clear liquid glass: near-transparent panes, thin bright rim, inner highlight, pointer-following glare */
+:root{--lg-fill:rgba(18,12,42,.56);--lg-fill2:rgba(18,12,42,.40);--lg-rim:rgba(255,255,255,.90);--lg-rim2:rgba(255,255,255,.34);--lg-blur:22px;--lg-sat:1.5;--lg-muted:#d6d3f2;--lg-text:#fff}
+:root[data-theme="light"]{--lg-fill:rgba(255,255,255,.66);--lg-fill2:rgba(255,255,255,.46);--lg-rim:rgba(255,255,255,1);--lg-rim2:rgba(120,100,200,.30);--lg-muted:#4d4a7a;--lg-text:#16143a}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--lg-fill:rgba(255,255,255,.66);--lg-fill2:rgba(255,255,255,.46);--lg-rim:rgba(255,255,255,1);--lg-rim2:rgba(120,100,200,.30);--lg-muted:#4d4a7a;--lg-text:#16143a}}
+.card,.walletcard,.ccard,.rail,.topbar,.modal-box,.wallpop{
+  background:linear-gradient(135deg,var(--lg-fill),var(--lg-fill2)) !important;
+  -webkit-backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(.92);backdrop-filter:blur(var(--lg-blur)) saturate(var(--lg-sat)) brightness(.92);
+  border:1px solid transparent !important;position:relative;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),inset 0 -1px 0 rgba(255,255,255,.10),inset 0 0 22px rgba(255,255,255,.06),0 10px 30px -12px rgba(0,0,0,.35) !important}
+.card::before,.rail::before,.topbar::before,.modal-box::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;pointer-events:none;
+  background:linear-gradient(145deg,var(--lg-rim),var(--lg-rim2) 35%,var(--lg-rim2) 65%,var(--lg-rim));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+.card::after,.rail::after,.topbar::after,.modal-box::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .25s;
+  background:radial-gradient(260px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.28),rgba(255,255,255,.07) 40%,transparent 70%)}
+.card:hover::after{opacity:1}
+.walletcard::after{background:rgba(255,255,255,.14) !important}
+.dash .card,.card{transition:transform .25s cubic-bezier(.2,.8,.2,1),box-shadow .25s}
+.dash .card:hover,.card:hover{transform:translateY(-3px) scale(1.006);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),inset 0 0 26px rgba(255,255,255,.10),0 18px 38px -14px rgba(0,0,0,.45) !important}
+.modal-box:hover,.rail:hover,.topbar:hover{transform:none}
+input,select,textarea{background:rgba(255,255,255,.10) !important;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.28) !important;box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+button.primary{box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 8px 20px -8px var(--glow)}
+
+/* scrolling text for long lines (only on hover/focus, only when it overflows) */
+.mqs{display:inline-block;white-space:nowrap}
+.mq:hover .mqs,.mq:focus-within .mqs{animation:mqs var(--mqt,4s) linear infinite alternate}
+@keyframes mqs{0%,15%{transform:translateX(0)}85%,100%{transform:translateX(calc(-1 * var(--mq,0px)))}}
+.tx .t.mq{text-overflow:clip}
+
+/* entrance: soft rise + blur-in, staggered, only when the page changes */
+@keyframes lgrise{from{opacity:0;transform:translateY(14px) scale(.985);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+.enter .card{animation:lgrise .6s cubic-bezier(.2,.8,.2,1) both}
+.enter .d-kpis>.card:nth-child(2){animation-delay:.04s}.enter .d-kpis>.card:nth-child(3){animation-delay:.08s}
+.enter .d-kpis>.card:nth-child(4){animation-delay:.12s}.enter .d-kpis>.card:nth-child(5){animation-delay:.16s}.enter .d-kpis>.card:nth-child(6){animation-delay:.20s}
+@media (prefers-reduced-motion: reduce){.enter .card{animation:none}.card,.dash .card{transition:none}.card:hover{transform:none}.mq:hover .mqs{animation:none}}
+
+/* v1.12 legibility: stronger tint + blur behind text, brighter borders, clearer secondary text */
+.card,.rail,.topbar,.modal-box{color:var(--lg-text);--muted:var(--lg-muted)}
+.card::before,.rail::before,.topbar::before,.modal-box::before{padding:1.5px}
+.card{box-shadow:inset 0 1px 0 rgba(255,255,255,.6),inset 0 0 0 1px rgba(255,255,255,.05),0 12px 30px -10px rgba(0,0,0,.55) !important}
+.card .muted,.card .sm,.card .eyebrow{color:var(--lg-muted) !important;opacity:1}
+.card .d-kv,.card h3,.card .card-title{text-shadow:0 1px 8px rgba(0,0,0,.28)}
+:root[data-theme="light"] .card .d-kv,:root[data-theme="light"] .card h3{text-shadow:none}
+.topbar a,.topbar button,#tabs button{text-shadow:0 1px 6px rgba(0,0,0,.35)}
+#tabs button:not(.active){color:var(--lg-text);opacity:.92}
+.rail,.topbar{--lg-blur:26px}
+input,select,textarea,.topbar button,#filters button{color:var(--lg-text) !important}
+input::placeholder,textarea::placeholder{color:var(--lg-muted) !important;opacity:.85}
+select option{color:#16143a;background:#fff}
+
+/* v1.13 more transparent, lighter borders */
+:root{--lg-fill:rgba(18,12,42,.28);--lg-fill2:rgba(18,12,42,.14);--lg-rim:rgba(255,255,255,.50);--lg-rim2:rgba(255,255,255,.12)}
+:root[data-theme="light"]{--lg-fill:rgba(255,255,255,.36);--lg-fill2:rgba(255,255,255,.16);--lg-rim:rgba(255,255,255,.95);--lg-rim2:rgba(120,100,200,.14)}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--lg-fill:rgba(255,255,255,.36);--lg-fill2:rgba(255,255,255,.16);--lg-rim:rgba(255,255,255,.95);--lg-rim2:rgba(120,100,200,.14)}}
+.card::before,.rail::before,.topbar::before,.modal-box::before{padding:1px}
+.card{box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 10px 26px -12px rgba(0,0,0,.40) !important}
+.rail,.topbar,.card{--lg-blur:16px}
+.card .d-kv,.card h3,.card .card-title,.card .muted,.card .sm,.card .eyebrow{text-shadow:0 1px 6px rgba(0,0,0,.35)}
+:root[data-theme="light"] .card .d-kv,:root[data-theme="light"] .card h3,:root[data-theme="light"] .card .muted,:root[data-theme="light"] .card .sm,:root[data-theme="light"] .card .eyebrow{text-shadow:none}

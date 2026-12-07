@@ -3,6 +3,20 @@
 Every change gets a new version number. The version shows in the app footer (hover it to see what that version changed).
 To release: change `APP_VERSION` and `APP_NOTE` in `js/app.js`, raise `APP_BUILD`, change the `?v=` number in `index.html`, and add a line here.
 
+## 1.13 - 7 Dec 2026
+- Glass is more transparent and the borders are thinner and lighter. Text keeps a soft shadow so it stays readable.
+
+## 1.12 - 7 Dec 2026
+- Glass panes are more readable over busy wallpapers: stronger tint and blur behind the text, brighter borders, clearer secondary text and menu labels.
+
+## 1.11 - 7 Dec 2026
+- Removed the click-to-expand breakdown from the Dashboard cards. They show only their headline figures again; the detail lives in each section.
+
+## 1.10 - 7 Dec 2026
+- New **clear liquid-glass** look: near-transparent panes with a thin bright rim, inner highlights and a soft glare that follows the pointer.
+- Cards lift on hover.
+- Long lines in Recent transactions scroll sideways on hover. Pages fade in softly when you switch (off if your device asks for reduced motion).
+
 ## 1.9 - 7 Dec 2026
 - The Dashboard's **Balance available** now shows your **bank cash** (it equals your bank balances) when you have card spends not yet paid. Underneath: "₹265 on cards, not yet paid · −₹247 left after paying it". With no unpaid card spends, or in other months and ranges, it works as before.
 

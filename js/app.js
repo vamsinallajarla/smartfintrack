@@ -140,9 +140,9 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_VERSION = "1.9"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
-const APP_NOTE = "Balance available shows bank cash; card spends are shown beside it"; // what this version changed (hover the footer version)
-const APP_BUILD = 110;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
+const APP_VERSION = "1.13"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
+const APP_NOTE = "More transparent glass with lighter borders"; // what this version changed (hover the footer version)
+const APP_BUILD = 114;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -1523,6 +1523,7 @@ function render() {
   lastView = view;
   if (["overview", "transactions", "budgets"].includes(view)) renderFilters();
   if (animateNext) { animateNext = false; countUp(); }
+  glassFx();
   const sub = view === "budgets" ? monthLabel(budgetMonth()) : ["overview", "transactions"].includes(view) ? periodLabel() : "All amounts in ₹";
   $app.insertAdjacentHTML("afterbegin", `<h1 class="page-title">${TITLES[view]}</h1><p class="page-sub">${esc(sub)}</p>`);
 }
@@ -1632,3 +1633,28 @@ document.addEventListener("keydown", (e) => {
 });
 
 init().then(render).catch((err) => { $app.innerHTML = `<div class="card bad">Failed to start: ${esc(err.message)}</div>`; });
+
+// ---------- v1.10 liquid-glass interactions ----------
+function glassFx() {
+  // scrolling text: only lines that really overflow get the hover scroll
+  $app.querySelectorAll(".tx .t").forEach((el) => {
+    if (!el.querySelector(".mqs")) el.innerHTML = '<span class="mqs">' + el.innerHTML + "</span>";
+    const o = el.scrollWidth - el.clientWidth;
+    el.classList.toggle("mq", o > 2);
+    if (o > 2) { el.style.setProperty("--mq", o + "px"); el.style.setProperty("--mqt", Math.max(2.5, o / 40) + "s"); }
+  });
+}
+(function () {
+  let raf = 0;
+  document.addEventListener("pointermove", (e) => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const c = e.target.closest && e.target.closest(".card, .rail, .topbar, .modal-box");
+      if (!c) return;
+      const r = c.getBoundingClientRect();
+      c.style.setProperty("--mx", e.clientX - r.left + "px");
+      c.style.setProperty("--my", e.clientY - r.top + "px");
+    });
+  }, { passive: true });
+})();
