@@ -3,6 +3,9 @@
 Every change gets a new version number. The version shows in the app footer (hover it to see what that version changed).
 To release: change `APP_VERSION` and `APP_NOTE` in `js/app.js`, raise `APP_BUILD`, change the `?v=` number in `index.html`, and add a line here.
 
+## 1.4 - 7 Dec 2026
+- Budgets: every fixed monthly commitment has a **Mark paid** button for payments made from another account (e.g. family) that never reach your ledger. The status turns to "Paid · marked", it counts in "paid / to go", and the Dashboard stops flagging it as missing. **Undo** removes the mark. It applies to the month you are viewing; a ledger match still marks it paid automatically.
+
 ## 1.3 - 7 Dec 2026
 - Ledger: "Original SMS" now sits on the same line as the account and SMS tags, so each transaction is one row. Click it to open the full SMS below the row.
 

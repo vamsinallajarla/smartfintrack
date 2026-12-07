@@ -140,9 +140,9 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_VERSION = "1.3"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
-const APP_NOTE = "Ledger: Original SMS on the same line as tags"; // what this version changed (hover the footer version)
-const APP_BUILD = 104;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
+const APP_VERSION = "1.4"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
+const APP_NOTE = "Budgets: Mark paid button for fixed commitments"; // what this version changed (hover the footer version)
+const APP_BUILD = 105;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -728,8 +728,16 @@ const commitActive = (c, m) => !c.until || String(c.until) >= m;
 const commitLeft = (c, m) => (c.until ? (+c.until.slice(0, 4) - +m.slice(0, 4)) * 12 + (+c.until.slice(5, 7) - +m.slice(5, 7)) + 1 : null);
 function commitPaid(c, m) {
   const nm = String(c.name || "").trim().toLowerCase(), amt = Number(c.amount) || 0;
-  return data.transactions.find((t) => monthKey(t.date) === m && (t.type === "expense" || (t.type === "transfer" && t.dir !== "in")) &&
+  const hit = data.transactions.find((t) => monthKey(t.date) === m && (t.type === "expense" || (t.type === "transfer" && t.dir !== "in")) &&
     ((nm.length >= 3 && String(t.note || "").toLowerCase().includes(nm)) || (amt > 0 && Math.abs(Number(t.amount) - amt) < 1 && (t.category === c.type || /emi|loan|rent|insur/i.test(`${t.category} ${t.note}`)))));
+  if (hit) return hit;
+  const mk = c.marks && c.marks[m]; // marked paid by hand (paid from another account, not in this ledger)
+  return mk ? { date: mk.at || `${m}-${String(c.day || 1).padStart(2, "0")}`, manual: true } : null;
+}
+async function commitMark(c, m, on) { // mark / unmark a commitment as paid for month m
+  const marks = { ...(c.marks || {}) };
+  if (on) marks[m] = { at: m === thisMonth() ? todayStr() : `${m}-${String(c.day || 1).padStart(2, "0")}`, by: "other account" }; else delete marks[m];
+  await update("commitments", c.id, { marks });
 }
 function budgets() {
   const m = budgetMonth();
@@ -754,7 +762,7 @@ function budgets() {
     </div>
     <div class="card" id="commitBox">
       <h2>Fixed monthly commitments (${m})</h2>
-      <p class="muted sm">EMIs and expenses that cannot be skipped. They are separate from budgets and come off your income first. A commitment shows as paid when a matching ledger entry (same name or amount) exists this month.</p>
+      <p class="muted sm">EMIs and expenses that cannot be skipped. They are separate from budgets and come off your income first. A commitment shows as paid when a matching ledger entry (same name or amount) exists this month. Paid from another account (e.g. family)? Press Mark paid.</p>
       <form class="inline" id="cf">
         <input name="name" placeholder="Name (e.g. Home loan EMI)" required maxlength="60">
         <select name="type">${opts(COMMIT_TYPES)}</select>
@@ -768,7 +776,8 @@ function budgets() {
         const left = commitLeft(c, m), late = !p && isNow && (c.day || 1) < today.getDate();
         return `<tr><td>${esc(c.name)}${left ? ` <span class="muted sm">${left} month${left === 1 ? "" : "s"} left</span>` : ""}</td><td><span class="pill">${esc(c.type)}</span></td>
         <td class="num">${fmt(c.amount)}</td><td>${esc(c.day || 1)}</td>
-        <td>${p ? `<span class="pill ok">Paid ${esc(String(p.date).slice(5))}</span>` : late ? `<span class="pill bad">Overdue?</span>` : `<span class="pill">Due</span>`}</td>
+        <td>${p ? `<span class="pill ok" ${p.manual ? 'title="Marked paid by you (paid from another account, not in this ledger)"' : ""}>Paid ${esc(String(p.date).slice(5))}${p.manual ? " · marked" : ""}</span>` : late ? `<span class="pill bad">Overdue?</span>` : `<span class="pill">Due</span>`}
+          ${!p ? ` <button type="button" class="link sm" data-mark="${esc(c.id)}" title="Paid from another account (e.g. family)? Mark it paid">Mark paid</button>` : p.manual ? ` <button type="button" class="link sm" data-unmark="${esc(c.id)}" title="Remove the paid mark">Undo</button>` : ""}</td>
         <td><button class="del" data-del="${esc(c.id)}" title="Delete">✕</button></td></tr>`;
       }).join("") || `<tr><td colspan="6" class="muted">No fixed commitments yet.</td></tr>`}</tbody></table></div>
     </div>
@@ -798,6 +807,8 @@ function budgets() {
     const f = new FormData(e.target);
     await add("budgets", { category: f.get("category"), limit: Number(f.get("limit")) });
   };
+  document.querySelectorAll("#commitBox [data-mark]").forEach((b) => (b.onclick = () => commitMark(data.commitments.find((x) => x.id === b.dataset.mark), m, true)));
+  document.querySelectorAll("#commitBox [data-unmark]").forEach((b) => (b.onclick = () => commitMark(data.commitments.find((x) => x.id === b.dataset.unmark), m, false)));
   bindDelete("commitments", document.getElementById("commitBox"));
   bindDelete("budgets", document.getElementById("budgetBox"));
 }
