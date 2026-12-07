@@ -140,7 +140,8 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_BUILD = 100;
+const APP_VERSION = "1.0"; // release version shown to you
+const APP_BUILD = 100;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -178,7 +179,7 @@ document.addEventListener("submit", (e) => {
   if (e.defaultPrevented) return;
   e.preventDefault();
   console.error("Form submitted without a handler", e.target);
-  authToast("This page didn't finish loading (build " + APP_BUILD + "). Press Ctrl+Shift+R and try again. If it repeats, tell me what the browser console shows.");
+  authToast("This page didn't finish loading (v" + APP_VERSION + ", build " + APP_BUILD + "). Press Ctrl+Shift+R and try again. If it repeats, tell me what the browser console shows.");
 });
 async function resetDemo() {
   if (mode !== "demo") return;
@@ -1432,7 +1433,7 @@ function render() {
   $id("modeBadge").textContent = mode === "demo" ? "Demo mode" : "Firebase";
   $id("userName").textContent = user ? user.displayName || user.email : "";
   const rn = $id("railNote");
-  rn.innerHTML = `<i class="sdot ${mode === "demo" ? "demo" : ""}"></i>${mode === "demo" ? "Demo" : "Synced"} · v${APP_BUILD}`;
+  rn.innerHTML = `<i class="sdot ${mode === "demo" ? "demo" : ""}"></i>${mode === "demo" ? "Demo" : "Synced"} · v${APP_VERSION}`;
   rn.title = mode === "demo" ? "Sample data stored in this browser. Add your Firebase config to save your own." : "Your data is stored privately in Firebase.";
   const ob = overBudget();
   $id("bellDot").hidden = !ob.length; $id("bellDot").textContent = ob.length;
