@@ -437,7 +437,7 @@ function impStep2() {
       <button type="button" class="ghost sm" id="impMore">+ Add more files</button><input type="file" id="impMoreIn" accept=".csv,.txt,.xlsx,.xls,.pdf" multiple hidden>
     </div>
     <p class="muted sm">${items.length} transaction${items.length === 1 ? "" : "s"} from ${imp.files.length} file${imp.files.length === 1 ? "" : "s"}${dups ? ` · <b>${dups} already in your ledger</b> (auto-added or typed; skipped)` : ""} · <b>${items.length - dups} missing from your ledger</b> (will be added)${nx ? ` · <b>${nx} own-account transfer${nx === 1 ? "" : "s"}</b> (kept out of income &amp; expenses; change Type to override)` : ""}</p>
-    <datalist id="impAccts">${(data.accounts || []).map((a) => `<option value="${esc(a.name)}">`).join("")}</datalist>
+    <datalist id="impAccts">${(data.accounts || []).map((a) => `<option value="${esc(a.name)}">`).join("")}${(data.cards || []).map((c) => `<option value="${esc(c.name)}">`).join("")}</datalist>
     ${items.length ? `<div class="scroll impscroll"><table class="imptable"><thead><tr><th><input type="checkbox" id="impAll" ${on.length === items.length ? "checked" : ""}></th><th>Date</th>${multi ? "<th>Account</th>" : ""}<th>Type</th><th>Category</th><th>Description</th><th class="num">Amount</th></tr></thead>
       <tbody>${shown.map((t, i) => `<tr class="${t.dup ? "dup" : ""}"><td><input type="checkbox" data-on="${i}" ${t.on ? "checked" : ""}></td><td>${esc(t.date)}</td>${multi ? `<td class="muted">${esc(t.account)}</td>` : ""}
         <td><select data-ty="${i}"><option${t.type === "expense" ? " selected" : ""}>expense</option><option${t.type === "income" ? " selected" : ""}>income</option><option${t.type === "transfer" ? " selected" : ""}>transfer</option></select></td>

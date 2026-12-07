@@ -140,8 +140,9 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_VERSION = "1.0"; // release version shown to you
-const APP_BUILD = 100;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
+const APP_VERSION = "1.1"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
+const APP_NOTE = "Credit card Outstanding now updates from the ledger"; // what this version changed (hover the footer version)
+const APP_BUILD = 102;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -156,6 +157,7 @@ async function add(col, obj, fixedId) { // fixedId: same id twice = same documen
   const nowIso = new Date().toISOString(); // entry time: lets same-day entries count after a balance set earlier that day
   if (col === "transactions" && !obj.ts) obj = { ...obj, ts: nowIso };
   if (col === "accounts" && obj.asof && obj.asof === todayStr()) obj = { ...obj, asofAt: nowIso };
+  if (col === "cards" && !obj.asof) obj = { ...obj, asof: todayStr(), asofAt: nowIso }; // a new card's Outstanding is "as of now"
   if (mode === "demo") { if (fixedId && data[col].some((x) => x.id === fixedId)) return; data[col].push({ id: fixedId || uid(), ...obj }); saveLocal(); emit(); return; }
   if (!user) { authToast("You are signed out. Sign in again to save."); return; }
   if (fixedId) { await fbWrite("save to " + col, () => fb.setDoc(fb.doc(fb.db, "users", user.uid, col, fixedId), obj)); return; }
@@ -171,6 +173,7 @@ async function update(col, id, patch) {
     const cur = data.accounts.find((r) => r.id === id) || {}, as = "asof" in patch ? patch.asof : cur.asof;
     patch = { ...patch, asofAt: as && as === todayStr() ? new Date().toISOString() : null };
   }
+  if (col === "cards" && "outstanding" in patch) patch = { ...patch, asof: todayStr(), asofAt: new Date().toISOString() }; // re-based: ledger entries after this moment move it
   if (mode === "demo") { const x = data[col].find((r) => r.id === id); if (x) Object.assign(x, patch); saveLocal(); emit(); return; }
   await fbWrite("update " + col, () => fb.updateDoc(fb.doc(fb.db, "users", user.uid, col, id), patch));
 }
@@ -318,9 +321,46 @@ function acctBal(a) {
 // standing instructions / SIPs: ledger transfers into an investment. Until linked to a holding they are counted at cost.
 const siEntries = () => data.transactions.filter((t) => (t.type === "transfer" || t.type === "expense") && t.category === "Investment" && t.dir !== "in");
 const siUnlinked = () => sum(siEntries().filter((t) => !t.inv || !data.investments.some((i) => i.id === t.inv)), (t) => t.amount);
+// ---------- credit card outstanding: the figure you typed (as of a date) + what the ledger says since ----------
+const cardLast4 = (label) => { const m = String(label || "").match(/[••·*xX]\s*(\d{4})\b/); return m ? m[1] : ""; };
+function cardOfTx(t) { // the card a ledger entry was spent on (by card name, or an SMS label like "ICICI card ••3009")
+  const label = String(t.account || "").trim().toLowerCase(); if (!label) return null;
+  const byName = data.cards.find((c) => String(c.name || "").trim().toLowerCase() === label); if (byName) return byName;
+  const d = /card/.test(label) ? cardLast4(label) : ""; const m = d ? data.cards.filter((c) => String(c.last4) === d) : [];
+  return m.length === 1 ? m[0] : null;
+}
+function cardOfBill(t) { // a bank entry that pays a card bill: the card whose last 4 digits appear in its text
+  if (!(t.type === "transfer" && t.category === "Card bill" && t.dir !== "in")) return null;
+  const txt = String(t.note || "") + " " + String(t.raw || ""), m = data.cards.filter((c) => c.last4 && new RegExp("(^|\\D)" + c.last4 + "(\\D|$)").test(txt));
+  return m.length === 1 ? m[0] : null;
+}
+function cardOut(c) {
+  const base = Number(c.outstanding) || 0; if (!c.asof) return base;
+  const ents = data.transactions.filter((t) => { const ds = String(t.date); return ds > c.asof || (ds === c.asof && t.ts && (!c.asofAt || t.ts > c.asofAt)); });
+  const credits = [];
+  let delta = 0;
+  ents.forEach((t) => { // entries on the card itself: spends add, refunds / cashback / payments received subtract
+    if (t.type === "adjust" || cardOfTx(t) !== c) return;
+    const amt = Number(t.amount) || 0;
+    if (t.type === "income" || t.dir === "in") { delta -= amt; credits.push(t); } else delta += amt;
+  });
+  ents.forEach((t) => { // card bill paid from a bank account (skip when the card side already shows that payment)
+    if (cardOfBill(t) !== c) return;
+    const amt = Number(t.amount) || 0, ms = Date.parse(t.date);
+    if (credits.some((x) => Number(x.amount) === amt && Math.abs(Date.parse(x.date) - ms) <= 3 * 864e5)) return;
+    delta -= amt;
+  });
+  return Math.max(0, Math.round((base + delta) * 100) / 100);
+}
+let _cardMig = false;
+function cardMigrate() { // cards saved before this feature: start tracking from now (their typed Outstanding is the starting point)
+  if (_cardMig || (mode !== "demo" && !user)) return; _cardMig = true;
+  data.cards.filter((c) => !c.asof).forEach((c) => update("cards", c.id, { asof: todayStr(), asofAt: new Date().toISOString() }));
+}
+
 function netWorth() {
   const assets = sum(data.accounts.filter((a) => a.kind !== "liability"), (a) => acctBal(a).cur);
-  const cardDues = sum(data.cards, (c) => c.outstanding);
+  const cardDues = sum(data.cards, (c) => cardOut(c));
   const liabilities = sum(data.accounts.filter((a) => a.kind === "liability"), (a) => a.value) + cardDues;
   const invested = sum(data.investments, (i) => i.current) + siUnlinked();
   return { assets, liabilities, cardDues, invested, total: assets + invested - liabilities };
@@ -483,7 +523,7 @@ function overview() {
   const inc3 = sInc.slice(-3).filter(Boolean);
   const incRef = inc > 0 ? inc : inc3.length ? sum(inc3, (x) => x) / inc3.length : 0;
   const dti = incRef > 0 ? (emiTotal / incRef) * 100 : 0, cmPct = incRef > 0 ? (cmTotal / incRef) * 100 : 0;
-  const cardLimit = sum(data.cards, (c) => c.limit), cardOut = sum(data.cards, (c) => c.outstanding), util = cardLimit > 0 ? (cardOut / cardLimit) * 100 : 0;
+  const cardLimit = sum(data.cards, (c) => c.limit), cardOutTotal = sum(data.cards, (c) => cardOut(c)), util = cardLimit > 0 ? (cardOutTotal / cardLimit) * 100 : 0;
   const assetsAll = nw.assets + nw.invested, debtRatio = assetsAll > 0 ? (nw.liabilities / assetsAll) * 100 : 0;
   const insured = cmAct.some((c) => c.type === "Insurance") || data.planning.some((p) => p.area === "Insurance" && p.status === "On track");
 
@@ -495,13 +535,13 @@ function overview() {
     if (x.cycle === "yearly") { let d = dayClamp(now.getFullYear(), Number(x.month) - 1, x.day || 1); if (d < today0) d = dayClamp(now.getFullYear() + 1, Number(x.month) - 1, x.day || 1); dues.push({ d, n: x.name, t: "Subscription", a: Number(x.amount) || 0 }); }
     else dues.push({ d: nextDate(x.day || 1, now.getFullYear(), now.getMonth()), n: x.name, t: "Subscription", a: Number(x.amount) || 0 });
   });
-  data.cards.filter((c) => Number(c.outstanding) > 0).forEach((c) => dues.push({ d: nextDate(c.dueDay || 1, now.getFullYear(), now.getMonth()), n: `${c.name} bill`, t: "Card", a: Number(c.outstanding) || 0 }));
+  data.cards.filter((c) => cardOut(c) > 0).forEach((c) => dues.push({ d: nextDate(c.dueDay || 1, now.getFullYear(), now.getMonth()), n: `${c.name} bill`, t: "Card", a: cardOut(c) }));
   const upcoming = dues.filter((x) => x.d <= new Date(today0.getTime() + 30 * 864e5)).sort((p, q) => p.d - q.d);
   const daysTo = (d) => Math.round((d - today0) / 864e5);
 
   // debts with interest
   const debts = [...data.accounts.filter((a) => a.kind === "liability").map((a) => ({ n: a.name, v: Number(a.value) || 0, r: a.rate == null || a.rate === "" ? null : Number(a.rate) })),
-    ...data.cards.filter((c) => Number(c.outstanding) > 0).map((c) => ({ n: c.name, v: Number(c.outstanding) || 0, r: null }))].sort((p, q) => q.v - p.v);
+    ...data.cards.filter((c) => cardOut(c) > 0).map((c) => ({ n: c.name, v: cardOut(c), r: null }))].sort((p, q) => q.v - p.v);
   const HIGH_RATE = 15;
 
   // allocation
@@ -648,7 +688,7 @@ function transactions() {
         <input name="amount" type="number" min="0" step="0.01" placeholder="Amount (₹)" required>
         <input name="date" type="date" value="${todayStr()}" required>
         <input name="note" placeholder="Note" maxlength="120">
-        ${data.accounts.some((a) => a.kind === "bank account") ? `<select name="account" title="Which bank account (updates its balance)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}</select>` : ""}
+        ${data.accounts.some((a) => a.kind === "bank account") || data.cards.length ? `<select name="account" title="Which bank account or credit card (updates its balance / outstanding)"><option value="">Account (optional)</option>${data.accounts.filter((a) => a.kind === "bank account").map((a) => `<option>${esc(a.name)}</option>`).join("")}${data.cards.map((c) => `<option>${esc(c.name)}</option>`).join("")}</select>` : ""}
         <button class="primary">Add</button>
       </form>
       ${F.mode === "all" ? "" : `<p class="carryline">Brought forward <b>${fmt(carryForward())}</b>${carryDropped() > 0 ? ` <span class="muted">(${fmt(carryDropped())} shortfall not carried)</span>` : ""} · this period <b class="${li - le + adjInPeriod() >= 0 ? "good" : "bad"}">${li - le + adjInPeriod() >= 0 ? "+" : "−"}${fmt(Math.abs(li - le + adjInPeriod()))}</b> · Balance available <b>${fmt(carryForward() + li - le + adjInPeriod())}</b></p>`}
@@ -871,23 +911,23 @@ function acctIcon(a) {
 
 function cardTile(c, k) {
   const [g1, g2] = CARD_GRADS[k % CARD_GRADS.length];
-  const util = c.limit ? Math.min(100, Math.round((c.outstanding / c.limit) * 100)) : 0;
+  const out = cardOut(c), util = c.limit ? Math.min(100, Math.round((out / c.limit) * 100)) : 0;
   return `<button class="ccard${selCard === c.id ? " sel" : ""}" data-card="${esc(c.id)}" style="--g1:${g1};--g2:${g2}">
     <div class="cc-top"><span class="cc-name">${bankIcon(c.name)}<span>${esc(c.name)}</span></span>${netChip(c.network)}</div>
     <div class="cc-num">•••• •••• •••• ${esc(c.last4)}</div>
-    <div class="cc-row"><div><small>Outstanding</small><b>${fmt(c.outstanding)}</b></div><div><small>Limit</small><b>${fmt(c.limit)}</b></div></div>
+    <div class="cc-row"><div><small>Outstanding</small><b>${fmt(out)}</b></div><div><small>Limit</small><b>${fmt(c.limit)}</b></div></div>
     <div class="cc-util"><div style="width:${util}%"></div></div>
     <div class="cc-foot"><span>${util}% used</span><span>Due ${nextDue(c.dueDay).date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</span></div>
   </button>`;
 }
 function cardDetail(c) {
-  const util = c.limit ? (c.outstanding / c.limit) * 100 : 0;
+  const out = cardOut(c), util = c.limit ? (out / c.limit) * 100 : 0;
   const due = nextDue(c.dueDay);
   return `<div class="card ccdetail">
     <div class="card-title"><h3 class="cc-h"><label class="icopick" title="Click to use your own bank icon">${bankIcon(c.name)}<input type="file" accept="image/*" data-ico="${esc("bank:" + c.name.toLowerCase())}" hidden></label>${esc(c.name)} <small>${netChip(c.network)} •••• ${esc(c.last4)}</small>${subIcons["bank:" + c.name.toLowerCase()] ? ` <a href="#" class="link" data-icoreset="${esc("bank:" + c.name.toLowerCase())}">reset</a>` : ""}</h3><button class="del" data-closecard title="Close details" aria-label="Close details">✕</button></div>
     <div class="ccgrid">
-      <div><div class="eyebrow">Outstanding</div><b class="bad">${fmt(c.outstanding)}</b></div>
-      <div><div class="eyebrow">Available credit</div><b class="good">${fmt(Math.max(0, c.limit - c.outstanding))}</b></div>
+      <div><div class="eyebrow">Outstanding</div><b class="bad">${fmt(out)}</b>${c.asof ? `<div class="muted" style="font-size:11px">set ${fmt(c.outstanding)} on ${esc(c.asof)}${out !== Number(c.outstanding) ? `, ${out > Number(c.outstanding) ? "+" : "-"}${fmt(Math.abs(out - Number(c.outstanding)))} since` : ""}</div>` : ""}</div>
+      <div><div class="eyebrow">Available credit</div><b class="good">${fmt(Math.max(0, c.limit - out))}</b></div>
       <div><div class="eyebrow">Utilization</div><b class="${utilClass(util)}">${util.toFixed(0)}%</b></div>
       <div><div class="eyebrow">Next due</div><b>${due.date.toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</b><small class="muted"> in ${due.days} day${due.days === 1 ? "" : "s"}</small></div>
     </div>
@@ -1041,7 +1081,7 @@ function networthView() {
   const adjust = (sel, sign) => $app.querySelectorAll(sel).forEach((fm) => (fm.onsubmit = async (e) => {
     e.preventDefault();
     const c = data.cards.find((x) => x.id === fm.dataset.id);
-    if (c) await update("cards", c.id, { outstanding: Math.max(0, Number(c.outstanding) + sign * Number(new FormData(fm).get("amt"))) });
+    if (c) await update("cards", c.id, { outstanding: Math.max(0, cardOut(c) + sign * Number(new FormData(fm).get("amt"))) });
   }));
   adjust("form.cc-pay", -1); adjust("form.cc-spend", +1);
   $app.querySelectorAll("[data-ico]").forEach((i) => (i.onchange = async () => {
@@ -1274,7 +1314,7 @@ function openEdit(col, id) {
   if (!item || !schema) return;
   document.getElementById("editModal")?.remove();
   const field = ([k, label, type, o]) => {
-    const v = item[k] ?? "";
+    const v = col === "cards" && k === "outstanding" ? cardOut(item) : item[k] ?? "";
     if (type === "select") {
       const list = (o || []).map((x) => (Array.isArray(x) ? x : [x, x]));
       if (v !== "" && !list.some(([val]) => val === v)) list.push([v, v]);
@@ -1424,6 +1464,7 @@ function showLogin() {
 
 let lastView = null;
 function render() {
+  cardMigrate();
   saveFilters();
   if (!(mode === "firebase" && !user)) document.body.classList.remove("signedout");
   const keepScroll = lastView === view ? [...$app.querySelectorAll(".scroll")].map((n) => n.scrollTop) : [];
@@ -1433,7 +1474,7 @@ function render() {
   $id("modeBadge").textContent = mode === "demo" ? "Demo mode" : "Firebase";
   $id("userName").textContent = user ? user.displayName || user.email : "";
   const rn = $id("railNote");
-  rn.innerHTML = `<i class="sdot ${mode === "demo" ? "demo" : ""}"></i>${mode === "demo" ? "Demo" : "Synced"} · v${APP_VERSION}`;
+  rn.innerHTML = `<i class="sdot ${mode === "demo" ? "demo" : ""}"></i>${mode === "demo" ? "Demo" : "Synced"} · <span title="${esc(APP_NOTE)}">v${APP_VERSION}</span>`;
   rn.title = mode === "demo" ? "Sample data stored in this browser. Add your Firebase config to save your own." : "Your data is stored privately in Firebase.";
   const ob = overBudget();
   $id("bellDot").hidden = !ob.length; $id("bellDot").textContent = ob.length;
