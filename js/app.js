@@ -140,9 +140,9 @@ async function login() {
 const logout = () => fb.signOut(fb.auth);
 
 // ---------- CRUD ----------
-const APP_VERSION = "1.1"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
-const APP_NOTE = "Credit card Outstanding now updates from the ledger"; // what this version changed (hover the footer version)
-const APP_BUILD = 102;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
+const APP_VERSION = "1.3"; // release version shown in the footer. Bump it with every change and add a line to CHANGELOG.md
+const APP_NOTE = "Ledger: Original SMS on the same line as tags"; // what this version changed (hover the footer version)
+const APP_BUILD = 104;   // internal build number: keep it going up, it busts the browser cache (?v=N in index.html)
 // run a Firebase write; show the real reason on screen instead of failing silently
 async function fbWrite(what, fn) {
   try { return await fn(); }
@@ -600,7 +600,7 @@ function overview() {
       ${kpi("Balance available", fmt(carry + net + adjP), F.mode === "all" ? "all income minus all expenses" : `${fmt(carry)} brought forward <span class="${net + adjP >= 0 ? "good" : "bad"}">${sgn(net + adjP)}</span> this period${carryDropped() > 0 ? ` · ${fmt(carryDropped())} earlier shortfall not carried` : ""}`, spark(sNet, "--c4"), carry + net + adjP < 0 ? "bad" : "")}
       ${kpi("Savings rate", inc > 0 ? rate.toFixed(0) + "%" : "–", "income kept after spending, target 20%", spark(sRate, "--c3"), rate < 0 ? "bad" : "")}
       ${kpi("Total debt", fmt(nw.liabilities), `${debtRatio.toFixed(0)}% of total assets`, `<div class="d-track thin"><div class="d-fill ${debtRatio > 30 ? "over" : ""}" style="width:${Math.min(100, debtRatio)}%"></div></div>`)}
-      ${kpi("Emergency fund", reserveM.toFixed(1), emerHeld > 0 ? `months of spending, goal 6 · ${fmt(emerHeld)} in your "Emergency" holdings + bank` : "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
+      ${kpi("Emergency fund", reserveM.toFixed(1), emerHeld > 0 ? `months (goal 6) · incl. ${fmt(emerHeld)} Emergency holdings` : "months of spending, goal 6", gaugeSvg(reserveM / 6, reserveM >= 6), reserveM < 3 && data.accounts.length ? "bad" : "")}
       ${kpi("Fixed commitments", fmt(cmTotal), `${cmPct.toFixed(0)}% of income · EMIs ${fmt(emiTotal)}`, `<div class="d-track thin"><div class="d-fill ${cmPct > 50 ? "over" : ""}" style="width:${Math.min(100, cmPct)}%"></div></div>`)}
     </div>
     <div class="card subsdash"><div class="card-title"><h3>My subscriptions</h3><button class="link" data-go="subs">Manage</button></div>

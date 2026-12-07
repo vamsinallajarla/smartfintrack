@@ -3,6 +3,13 @@
 Every change gets a new version number. The version shows in the app footer (hover it to see what that version changed).
 To release: change `APP_VERSION` and `APP_NOTE` in `js/app.js`, raise `APP_BUILD`, change the `?v=` number in `index.html`, and add a line here.
 
+## 1.3 - 7 Dec 2026
+- Ledger: "Original SMS" now sits on the same line as the account and SMS tags, so each transaction is one row. Click it to open the full SMS below the row.
+
+## 1.2 - 7 Dec 2026
+- Compact dashboard: on laptop and desktop screens most cards fit on one screen (overview line, 6 key figures, subscriptions strip, charts, spending / budget / assets). Phones keep the roomy layout.
+- Shorter Emergency fund note. To go back to the roomy layout, delete the "v1.2 compact dashboard" block at the end of `css/styles.css`.
+
 ## 1.1 - 7 Dec 2026
 - Credit card Outstanding now updates from the ledger: card spends add, refunds and card-bill payments subtract.
 - Cards track from an "as of" date; Record payment, Add spend and Edit card work from the live figure.

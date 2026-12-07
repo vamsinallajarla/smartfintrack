@@ -1142,3 +1142,45 @@ body { -webkit-tap-highlight-color: transparent; touch-action: manipulation; ove
 .rawsms{margin-top:4px;font-size:12px}.rawsms summary{cursor:pointer;color:var(--muted,#9aa4c7);list-style:none}.rawsms summary::-webkit-details-marker{display:none}.rawsms summary::before{content:"▸ "}.rawsms[open] summary::before{content:"▾ "}
 .rawsms div,.rawbox div{margin-top:4px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.06);white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.4;font-weight:400}
 .rawbox{grid-column:1/-1;margin:10px 0 0;font-size:12px}
+
+/* ===== v1.2 compact dashboard (desktop): most cards visible on one screen. Delete this block to go back to the roomy layout. ===== */
+@media (min-width: 1000px) {
+  main[data-view="overview"] { padding-top: 6px; }
+  main[data-view="overview"] .page-title, main[data-view="overview"] .page-sub { display: none; }
+  main[data-view="overview"] .filters { margin: 0 0 8px; }
+  main[data-view="overview"] .filters select, main[data-view="overview"] .filters button { padding-top: 5px; padding-bottom: 5px; }
+  .dash2 { gap: 10px; }
+  .dash2 .card { padding: 10px 14px; border-radius: 14px; }
+  .dash2 .d-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; padding: 8px 14px; }
+  .dash2 .d-head .d-title { display: none; }
+  .dash2 .d-head p { margin: 0; font-size: 13px; }
+  .d-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+  .d-kpi { padding: 9px 12px; }
+  .d-kpi .eyebrow { font-size: 10px; }
+  .d-kpi .d-kv { font-size: clamp(18px, 1.7vw, 24px); margin: 2px 0 0; }
+  .d-kpi .muted.sm { font-size: 11px; line-height: 1.25; margin-bottom: 4px; }
+  .d-kpi .spark { height: 22px; padding-top: 2px; }
+  .d-kpi .gauge2 { width: 80px; height: 36px; margin-top: auto; }
+  .d-kpi .d-track.thin { margin-top: auto; }
+  .dash2 .subsdash { display: flex; align-items: center; gap: 14px; padding: 7px 14px; }
+  .dash2 .subsdash .card-title { margin: 0; flex: none; gap: 10px; }
+  .dash2 .subsdash > p { margin: 0 !important; flex: none; font-size: 12px; }
+  .dash2 .subsdash .subtiles { display: flex; flex-wrap: nowrap; gap: 8px; overflow-x: auto; flex: 1; min-width: 0; padding: 0; margin: 0; }
+  .dash2 .subtile { flex: none; padding: 4px 9px; gap: 7px; }
+  .dash2 .d-cols > .card > p.muted.sm, .dash2 .d-cols > .card > .card-title + p.muted.sm { display: none; }
+  .dash2 h3 { font-size: 14px; margin: 0 0 4px; }
+  .dchart, .dchart.short { height: 100px; }
+  .dash2 .d-legend { margin-bottom: 2px; }
+  .dash2 .d-ring { min-height: 0; gap: 12px; flex-wrap: nowrap; }
+  .dash2 .dring { width: 112px; height: 112px; }
+  .dash2 .dring .dtot b { font-size: 15px; }
+  .dash2 .d-leg { gap: 3px; font-size: 12px; min-width: 0; }
+  .dash2 .d-row { padding: 3px 0; font-size: 12px; }
+  .dash2 .d-sync, .dash2 .d-take { line-height: 1.35; }
+}
+
+/* v1.3 ledger: "Original SMS" sits on the same line as the tags */
+.rawsms{display:inline;margin:0 0 0 6px;font-size:11px;vertical-align:baseline}
+.rawsms summary{display:inline;white-space:nowrap}
+.rawsms[open]{display:block;margin:4px 0 0}
+.rawsms[open] summary{display:inline-block}
